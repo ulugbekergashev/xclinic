@@ -416,7 +416,9 @@ export const Toast: React.FC<ToastMessage & { onClose: (id: string) => void }> =
 
 export const ToastContainer: React.FC<{ toasts: ToastMessage[], removeToast: (id: string) => void }> = ({ toasts, removeToast }) => {
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex flex-col items-end">
+    /* Pastki o'ngda, lekin YOPISHGAN PANELLARDAN YUQORIDA (2026-11-28): qabul
+       varag'idagi «Yakunlash» va telefondagi pastki menyu ustiga tushardi. */
+    <div className="fixed bottom-24 lg:bottom-20 right-4 z-50 flex flex-col items-end">
       {toasts.map(t => (
         <Toast key={t.id} {...t} onClose={removeToast} />
       ))}

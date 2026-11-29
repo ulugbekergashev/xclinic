@@ -1612,7 +1612,8 @@ const DEMO_ENCOUNTER_TEMPLATES: EncounterTemplate[] = [
         fields: [
             { key: 'history', label: 'Kasallik tarixi', type: 'text', group: 'Anamnez' },
             { key: 'temperature', label: 'Harorat', type: 'number', unit: '°C', group: 'Ko’rik' },
-            { key: 'bp', label: 'Qon bosimi', type: 'text', unit: 'mm sim.ust.', group: 'Ko’rik' },
+            { key: 'bpSystolic', label: 'Bosim (yuqori)', type: 'number', unit: 'mm sim.ust.', group: 'Ko’rik' },
+            { key: 'bpDiastolic', label: 'Bosim (pastki)', type: 'number', unit: 'mm sim.ust.', group: 'Ko’rik' },
             { key: 'conclusion', label: 'Xulosa', type: 'text', group: 'Yakun' },
         ],
     },
@@ -1638,8 +1639,10 @@ const DEMO_ENCOUNTER_TEMPLATES: EncounterTemplate[] = [
         id: 'demo-tpl-4', clinicId: 'demo-clinic-1', departmentId: 'demo-kard',
         name: 'Kardiologik ko’rik', isDefault: true, gender: null, minAge: null, maxAge: null,
         fields: [
-            { key: 'bp', label: 'Qon bosimi', type: 'text', unit: 'mm sim.ust.', group: 'Ko’rik' },
+            { key: 'bpSystolic', label: 'Bosim (yuqori)', type: 'number', unit: 'mm sim.ust.', group: 'Ko’rik' },
+            { key: 'bpDiastolic', label: 'Bosim (pastki)', type: 'number', unit: 'mm sim.ust.', group: 'Ko’rik' },
             { key: 'pulse', label: 'Puls', type: 'number', unit: 'urish/daq', group: 'Ko’rik' },
+            { key: 'spo2', label: 'SpO₂', type: 'number', unit: '%', group: 'Ko’rik' },
             { key: 'heart', label: 'Yurak tonlari', type: 'select', options: ['Aniq, ritmik', 'Bo’g’iq', 'Aritmik'], group: 'Ko’rik' },
             { key: 'edema', label: 'Shishlar', type: 'select', options: ['Yo’q', 'Oyoqlarda', 'Umumiy'], group: 'Ko’rik' },
             { key: 'conclusion', label: 'Xulosa', type: 'text', group: 'Yakun' },
@@ -1914,6 +1917,12 @@ const saveDemoState = () => {
            nusxada u qolib ketmasin. */
         DEMO_ENCOUNTER_TEMPLATES.forEach(tpl => {
             if (tpl.id === 'demo-tpl-1') tpl.fields = (tpl.fields || []).filter(f => f.key !== 'complaints');
+            /* Qon bosimi MATN edi va ko'rsatkichlar qatoriga tushmasdi (kardiologda yolg'iz
+               «Puls» turardi). Endi ikki son: yuqori va pastki (2026-11-28). */
+            const i = (tpl.fields || []).findIndex(f => f.key === 'bp' && f.type === 'text');
+            if (i !== -1) tpl.fields.splice(i, 1,
+                { key: 'bpSystolic', label: 'Bosim (yuqori)', type: 'number', unit: 'mm sim.ust.', group: 'Ko’rik' } as any,
+                { key: 'bpDiastolic', label: 'Bosim (pastki)', type: 'number', unit: 'mm sim.ust.', group: 'Ko’rik' } as any);
         });
         replaceAll(DEMO_RECIPES, s.recipes);
         if (Array.isArray(s.treatmentTemplates)) replaceAll(DEMO_TREATMENT_TEMPLATES, s.treatmentTemplates);
@@ -2704,6 +2713,22 @@ export const api = {
             });
             return response.json();
         },
+        /** Admin parolini tiklash: kompyuter kodi va admin logini.
+         *  Faqat klinika kompyuterining o'zida javob beradi (aks holda 403). */
+        recoveryInfo: async (): Promise<{ ok: boolean; machineId?: string; username?: string | null; error?: string }> => {
+            const response = await fetch(`${API_URL}/auth/recovery-info`);
+            const data = await response.json().catch(() => ({}));
+            return response.ok ? { ok: true, ...data } : { ok: false, error: data?.error };
+        },
+        adminRecover: async (recoveryKey: string, newPassword: string): Promise<{ ok: boolean; username?: string; error?: string }> => {
+            const response = await fetch(`${API_URL}/auth/admin-recover`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ recoveryKey, newPassword }),
+            });
+            const data = await response.json().catch(() => ({}));
+            return response.ok ? { ok: true, username: data?.username } : { ok: false, error: data?.error };
+        },
     },
     patients: {
         getAll: (clinicId: string) => {
@@ -3169,6 +3194,56 @@ export const api = {
                 return Promise.resolve({ success: true as const });
             }
             return fetchJson<{ success: true }>(`/transactions/${id}`, { method: 'DELETE' });
+        },
+        /* TO'LOVNI TUZATISH (2026-11-28, backend/paymentCorrection.ts).
+           Usul — qatorlarga tegmaydi; bekor qilish — qatorlar to'lanmagan
+           holatga qaytadi (yoki, so'ralsa, qo'lda yozilgani o'chadi). */
+        fixMethod: (id: string, method: string, reason?: string, label?: string | null) => {
+            if (isDemoMode()) {
+                const i = DEMO_TRANSACTIONS.findIndex(t => t.id === id);
+                if (i === -1) return Promise.reject(new Error('Chek topilmadi'));
+                if (DEMO_TRANSACTIONS[i].type === 'Balance') return Promise.reject(new Error("«Avansdan» to'lovning usulini o'zgartirib bo'lmaydi"));
+                /* Yangi obyekt — joyida o'zgartirilsa ro'yxat «o'zgarmadi» deb qayta chizilmaydi */
+                DEMO_TRANSACTIONS[i] = { ...DEMO_TRANSACTIONS[i], type: method as Transaction['type'], methodLabel: label || null };
+                saveDemoData();
+                return demoDone({ ...DEMO_TRANSACTIONS[i] });
+            }
+            return fetchJson<Transaction>(`/transactions/${id}/method`, {
+                method: 'POST', body: JSON.stringify({ method, reason, label: label || undefined }),
+            });
+        },
+        voidPayment: (id: string, opts: { reason?: string; cancelLines?: boolean } = {}) => {
+            if (isDemoMode()) {
+                const i = DEMO_TRANSACTIONS.findIndex(t => t.id === id);
+                if (i === -1) return Promise.reject(new Error('Chek topilmadi'));
+                const tx = DEMO_TRANSACTIONS[i];
+                let left = tx.amount || 0;
+                const unpaidLines: string[] = [];
+                const cancelledLines: string[] = [];
+                for (const row of DEMO_CHARGES.filter(c => c.transactionId === id)) {
+                    const back = Math.min(left, row.paidAmount || 0);
+                    left -= back;
+                    row.paidAmount = (row.paidAmount || 0) - back;
+                    row.transactionId = undefined;
+                    if ((row.paidAmount || 0) < 0.5) row.paidAt = undefined;
+                    if (opts.cancelLines && (row.paidAmount || 0) < 0.5 && !row.sourceId) {
+                        row.status = 'Cancelled';
+                        cancelledLines.push(row.id);
+                    } else {
+                        row.status = row.paidAmount >= (row.total || 0) - 0.001 ? 'Paid' : 'Unpaid';
+                        unpaidLines.push(row.id);
+                    }
+                }
+                const p = tx.patientId ? DEMO_PATIENTS.find(x => x.id === tx.patientId) : undefined;
+                if (p && tx.type === 'Balance') p.balance = (p.balance || 0) + (tx.amount || 0);
+                if (p && tx.service === 'Avans') p.balance = Math.max(0, (p.balance || 0) - (tx.amount || 0));
+                DEMO_TRANSACTIONS.splice(i, 1);
+                saveDemoData();
+                return demoDone({ success: true, unpaidLines, cancelledLines });
+            }
+            return fetchJson<{ success: true; unpaidLines: string[]; cancelledLines: string[] }>(`/transactions/${id}/void`, {
+                method: 'POST', body: JSON.stringify(opts),
+            });
         },
     },
     expenses: {
@@ -4347,7 +4422,9 @@ export const api = {
             chargeIds: string[]; amount?: number; method?: string;
             receivedByName?: string; doctorId?: string; doctorName?: string;
             perCharge?: Record<string, number>;
-            payments?: { method: string; amount: number }[];
+            payments?: { method: string; amount: number; label?: string | null }[];
+            /** Bitta usulning aniq nomi («Humo terminal») */
+            methodLabel?: string | null;
         }) => {
             if (isDemoMode()) {
                 const rows = DEMO_CHARGES.filter(c => data.chargeIds.includes(c.id));
@@ -4403,8 +4480,9 @@ export const api = {
                    300 000 karta «Naqd 800 000» bo'lib tushar va yashik 300 000
                    ga ko'p ko'rsatilardi (kassir maslahatchi, 2026-11-22). */
                 const split = (data.payments || []).filter(p => (p.amount || 0) > 0);
-                const parts = split.length > 1 ? split : [{ method, amount: paidTotal }];
-                const receipts = parts.map((p, i) => ({ ...tx, id: i === 0 ? tx.id : demoId('demo-tx'), amount: p.amount, type: p.method as Transaction['type'] }));
+                const parts: { method: string; amount: number; label?: string | null }[] = split.length > 1
+                    ? split : [{ method, amount: paidTotal, label: data.payments?.[0]?.label ?? data.methodLabel ?? null }];
+                const receipts = parts.map((p, i) => ({ ...tx, id: i === 0 ? tx.id : demoId('demo-tx'), amount: p.amount, type: p.method as Transaction['type'], methodLabel: p.label || null }));
                 DEMO_TRANSACTIONS.push(...receipts);
                 /* Qator o'z chekini biladi — server ham shunday (`transactionId`).
                    Daftar to'lov usulini shu bog'lanishdan o'qiydi. */
@@ -6264,6 +6342,19 @@ export const api = {
                 kind === 'rx' ? `/prescriptions/${id}/send-telegram` : `/lab-orders/${id}/send-telegram`,
                 { method: 'POST' },
             );
+        },
+        /** To'lov turlari ro'yxati (Sozlamalar → Umumiy, 0053) */
+        setPaymentTypes: (clinicId: string, cfg: { on: string[]; custom: { id: string; label: string; base: string }[] }) => {
+            if (isDemoMode()) {
+                (DEMO_CLINIC as any).paymentMethods = JSON.stringify(cfg);
+                saveDemoData();
+                return demoDone({ success: true as const, paymentMethods: JSON.stringify(cfg) });
+            }
+            return fetchJson<{ success: true; paymentMethods: string }>(`/clinics/${clinicId}/payment-types`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(cfg),
+            });
         },
         setLabAutoSend: (clinicId: string, enabled: boolean) => {
             if (isDemoMode()) {

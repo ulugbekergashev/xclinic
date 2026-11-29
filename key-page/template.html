@@ -1,0 +1,348 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>XClinic kalit</title>
+<style>
+  :root {
+    --bg: #f4f6fa; --card: #ffffff; --ink: #0f172a; --muted: #64748b; --line: #dbe1ea;
+    --brand: #0062b8; --brand-ink: #ffffff; --ok: #0f9d58; --warn: #b45309; --bad: #dc2626; --field: #f8fafc;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b1220; --card: #131c2e; --ink: #e8eefb; --muted: #94a3b8; --line: #26324a;
+      --brand: #4d9bea; --brand-ink: #06122b; --ok: #34d399; --warn: #fbbf24; --bad: #f87171; --field: #0e1626;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg); color: var(--ink);
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh; padding: 20px 16px calc(20px + env(safe-area-inset-bottom));
+    display: flex; justify-content: center;
+  }
+  main { width: 100%; max-width: 440px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 0 16px; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); font-size: 13px; margin: 2px 0 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px; }
+  .card + .card { margin-top: 14px; }
+  label { display: block; font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+  input[type=text], input[type=password] {
+    width: 100%; height: 52px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line);
+    background: var(--field); color: var(--ink); font-size: 17px; outline: none;
+  }
+  input:focus { border-color: var(--brand); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 22%, transparent); }
+  #hwid { font-family: ui-monospace, Consolas, "Roboto Mono", monospace; text-transform: uppercase; letter-spacing: 0.02em; }
+  button { font: inherit; cursor: pointer; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--ink); height: 48px; padding: 0 16px; font-weight: 600; }
+  button.primary { background: var(--brand); color: var(--brand-ink); border-color: transparent; width: 100%; height: 52px; font-size: 16px; }
+  button.ghost { height: 38px; padding: 0 12px; font-size: 14px; color: var(--muted); }
+  button:disabled { opacity: .55; cursor: default; }
+  .row { display: flex; gap: 8px; }
+  .row > input { flex: 1; min-width: 0; }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: var(--field); border: 1px solid var(--line); border-radius: 12px; padding: 4px; margin-bottom: 16px; }
+  .seg button { height: 40px; border: 0; background: transparent; color: var(--muted); font-size: 14px; padding: 0 6px; }
+  .seg button[aria-pressed=true] { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.14); }
+  .msg { font-size: 13px; margin: 8px 2px 0; min-height: 19px; }
+  .msg.bad { color: var(--bad); } .msg.warn { color: var(--warn); } .msg.ok { color: var(--ok); } .msg.muted { color: var(--muted); }
+  .out { margin-top: 16px; border-top: 1px dashed var(--line); padding-top: 16px; }
+  .key {
+    font-family: ui-monospace, Consolas, "Roboto Mono", monospace; font-size: clamp(13px, 4.5vw, 20px); font-weight: 700; letter-spacing: 0.02em;
+    white-space: nowrap; overflow-x: auto; user-select: all; -webkit-user-select: all; padding: 14px 8px; border-radius: 12px;
+    background: var(--field); border: 1px solid var(--line); text-align: center; min-height: 60px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .key.empty { color: var(--muted); font-size: 14px; font-weight: 500; letter-spacing: 0; font-family: inherit; white-space: normal; user-select: none; -webkit-user-select: none; }
+  .bar { height: 6px; border-radius: 3px; background: var(--field); overflow: hidden; margin-top: 12px; visibility: hidden; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--brand); transition: width .12s linear; }
+  .bar.on { visibility: visible; }
+  .note { color: var(--muted); font-size: 12.5px; margin: 14px 2px 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>XClinic kalit</h1>
+      <p class="sub" id="subtitle">Faqat egasi uchun</p>
+    </div>
+    <button class="ghost" id="lockBtn" hidden>Qulflash</button>
+  </header>
+
+  <!-- 1. Qulf -->
+  <section class="card" id="lockView">
+    <form id="lockForm" autocomplete="off">
+      <label for="pin">Parol</label>
+      <div class="row">
+        <input id="pin" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+        <button type="button" id="showPin" aria-label="Parolni ko'rsatish" style="height:52px">Ko'rsat</button>
+      </div>
+      <div class="bar" id="bar"><i></i></div>
+      <p class="msg" id="lockMsg"></p>
+      <button class="primary" id="unlockBtn" type="submit">Ochish</button>
+    </form>
+    <p class="note">Parolsiz bu fayldan kalit chiqarib bo'lmaydi. Internet kerak emas.</p>
+  </section>
+
+  <!-- 2. Kalit -->
+  <section class="card" id="mainView" hidden>
+    <div class="seg" role="group" aria-label="Kalit turi">
+      <button type="button" data-mode="license" aria-pressed="true">Aktivatsiya</button>
+      <button type="button" data-mode="recovery" aria-pressed="false">Parolni tiklash</button>
+    </div>
+
+    <label for="hwid">Mijozning Machine ID'si</label>
+    <div class="row">
+      <input id="hwid" type="text" inputmode="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="HWID-XXXXXXXXXXXXXXXX">
+      <button type="button" id="pasteBtn" style="height:52px">Joylash</button>
+    </div>
+    <p class="msg muted" id="hwidMsg"></p>
+
+    <div class="out">
+      <label id="keyLabel">Aktivatsiya kaliti</label>
+      <div class="key empty" id="key">Machine ID kiriting</div>
+      <p class="msg" id="copyMsg"></p>
+      <button class="primary" id="copyBtn" disabled>Kalitni nusxalash</button>
+    </div>
+    <p class="note" id="modeNote"></p>
+  </section>
+</main>
+
+<script>
+'use strict';
+/* Shifrlangan maxfiy so'zlar — make.js to'ldiradi. Parolsiz o'qib bo'lmaydi. */
+const PAYLOAD = /*__PAYLOAD__*/null;
+
+/* ───────── SHA-256 / HMAC / PBKDF2 — sof JS (telefonda fayl sifatida ochilganda crypto.subtle bo'lmasligi mumkin) ───────── */
+const K = new Int32Array([
+  0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+  0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+  0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+  0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+const IV = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+const W = new Int32Array(64);
+
+/** H (8 so'z) ni W[0..15] dagi blok bilan yangilaydi */
+function compress(H) {
+  for (let i = 16; i < 64; i++) {
+    const a = W[i - 15], b = W[i - 2];
+    W[i] = (W[i - 16] + ((a >>> 7 | a << 25) ^ (a >>> 18 | a << 14) ^ (a >>> 3)) + W[i - 7] + ((b >>> 17 | b << 15) ^ (b >>> 19 | b << 13) ^ (b >>> 10))) | 0;
+  }
+  let a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+  for (let i = 0; i < 64; i++) {
+    const t1 = (h + ((e >>> 6 | e << 26) ^ (e >>> 11 | e << 21) ^ (e >>> 25 | e << 7)) + ((e & f) ^ (~e & g)) + K[i] + W[i]) | 0;
+    const t2 = (((a >>> 2 | a << 30) ^ (a >>> 13 | a << 19) ^ (a >>> 22 | a << 10)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+    h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+  }
+  H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0; H[2] = (H[2] + c) | 0; H[3] = (H[3] + d) | 0;
+  H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + h) | 0;
+}
+function loadBlock(bytes, off) {
+  for (let i = 0; i < 16; i++) { const p = off + i * 4; W[i] = (bytes[p] << 24) | (bytes[p + 1] << 16) | (bytes[p + 2] << 8) | bytes[p + 3]; }
+}
+function wordsToBytes(H) {
+  const out = new Uint8Array(32);
+  for (let i = 0; i < 8; i++) { out[i * 4] = H[i] >>> 24; out[i * 4 + 1] = (H[i] >>> 16) & 255; out[i * 4 + 2] = (H[i] >>> 8) & 255; out[i * 4 + 3] = H[i] & 255; }
+  return out;
+}
+function sha256(bytes) {
+  /* To'ldirish: 0x80 + nollar + 8 baytli uzunlik, jami 64 ga karrali.
+     (len + 8) >> 6 — dentalocal'dagi asl nusxada (len + 9) edi va
+     uzunligi 64 ga bo'lganda 55 qoldiq beradigan matnda ortiqcha blok
+     qo'shilib, xesh noto'g'ri chiqardi. */
+  const len = bytes.length, total = (((len + 8) >> 6) + 1) << 6;
+  const buf = new Uint8Array(total);
+  buf.set(bytes); buf[len] = 0x80;
+  const bits = len * 8;
+  buf[total - 4] = bits >>> 24; buf[total - 3] = (bits >>> 16) & 255; buf[total - 2] = (bits >>> 8) & 255; buf[total - 1] = bits & 255;
+  buf[total - 5] = Math.floor(len / 0x20000000) & 255;
+  const H = Int32Array.from(IV);
+  for (let off = 0; off < total; off += 64) { loadBlock(buf, off); compress(H); }
+  return wordsToBytes(H);
+}
+function concat(a, b) { const o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; }
+function hmac(key, msg) {
+  if (key.length > 64) key = sha256(key);
+  const ip = new Uint8Array(64), op = new Uint8Array(64);
+  for (let i = 0; i < 64; i++) { const k = key[i] || 0; ip[i] = k ^ 0x36; op[i] = k ^ 0x5c; }
+  return sha256(concat(op, sha256(concat(ip, msg))));
+}
+/** PBKDF2-HMAC-SHA256, 32 bayt. Bo'laklab ishlaydi — ekran qotib qolmaydi, onProgress(0..1) */
+function pbkdf2(password, salt, iterations, onProgress) {
+  let key = password.length > 64 ? sha256(password) : password;
+  const ip = new Uint8Array(64), op = new Uint8Array(64);
+  for (let i = 0; i < 64; i++) { const k = key[i] || 0; ip[i] = k ^ 0x36; op[i] = k ^ 0x5c; }
+  const Hi = Int32Array.from(IV), Ho = Int32Array.from(IV);
+  loadBlock(ip, 0); compress(Hi);
+  loadBlock(op, 0); compress(Ho);
+  const u1 = hmac(password, concat(salt, new Uint8Array([0, 0, 0, 1])));
+  const U = new Int32Array(8), T = new Int32Array(8), A = new Int32Array(8), B = new Int32Array(8);
+  for (let i = 0; i < 8; i++) { U[i] = (u1[i * 4] << 24) | (u1[i * 4 + 1] << 16) | (u1[i * 4 + 2] << 8) | u1[i * 4 + 3]; T[i] = U[i]; }
+  let done = 1;
+  return new Promise(resolve => {
+    const step = () => {
+      const until = Math.min(iterations, done + 20000);
+      for (; done < until; done++) {
+        // Ichki: H(ipad || U) — U 32 bayt, jami 96 bayt → bitta qo'shimcha blok
+        A.set(Hi);
+        W[0] = U[0]; W[1] = U[1]; W[2] = U[2]; W[3] = U[3]; W[4] = U[4]; W[5] = U[5]; W[6] = U[6]; W[7] = U[7];
+        W[8] = 0x80000000 | 0; W[9] = 0; W[10] = 0; W[11] = 0; W[12] = 0; W[13] = 0; W[14] = 0; W[15] = 768;
+        compress(A);
+        B.set(Ho);
+        W[0] = A[0]; W[1] = A[1]; W[2] = A[2]; W[3] = A[3]; W[4] = A[4]; W[5] = A[5]; W[6] = A[6]; W[7] = A[7];
+        W[8] = 0x80000000 | 0; W[9] = 0; W[10] = 0; W[11] = 0; W[12] = 0; W[13] = 0; W[14] = 0; W[15] = 768;
+        compress(B);
+        for (let i = 0; i < 8; i++) { U[i] = B[i]; T[i] ^= B[i]; }
+      }
+      if (onProgress) onProgress(done / iterations);
+      if (done < iterations) setTimeout(step, 0); else resolve(wordsToBytes(T));
+    };
+    step();
+  });
+}
+
+const enc = s => new TextEncoder().encode(s);
+const hex = b => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+const unhex = h => { const o = new Uint8Array(h.length / 2); for (let i = 0; i < o.length; i++) o[i] = parseInt(h.substr(i * 2, 2), 16); return o; };
+
+/** Parol to'g'ri bo'lsa {l, r} (ikki maxfiy so'z), aks holda null */
+async function unlock(password, onProgress) {
+  const dk = await pbkdf2(enc(password), unhex(PAYLOAD.s), PAYLOAD.it, onProgress);
+  const ct = unhex(PAYLOAD.c);
+  const tag = hmac(hmac(dk, enc('mac')), ct);
+  const want = unhex(PAYLOAD.t);
+  let diff = tag.length ^ want.length;
+  for (let i = 0; i < tag.length; i++) diff |= tag[i] ^ want[i];
+  if (diff !== 0) return null;
+  const pt = new Uint8Array(ct.length);
+  for (let off = 0, n = 0; off < ct.length; off += 32, n++) {
+    const ks = hmac(dk, concat(enc('enc'), new Uint8Array([n])));
+    for (let i = 0; i < 32 && off + i < ct.length; i++) pt[off + i] = ct[off + i] ^ ks[i];
+  }
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+
+/* ───────── Kalit — backend/licenseService.ts bilan AYNAN bir xil formula ───────── */
+const licenseKey = (id, salt) => hex(sha256(enc(id + salt))).substring(0, 24).toUpperCase();
+const recoveryKey = (id, salt) => hex(sha256(enc(id + salt))).substring(0, 20).toUpperCase();
+
+/* ───────── Interfeys ───────── */
+const $ = id => document.getElementById(id);
+let secrets = null;
+let mode = 'license';
+
+const HWID_RE = /^HWID-[0-9A-F]{16}$/;
+/** Bo'shliq va ko'rinmas belgilarni olib tashlaydi; dastur ID'ni doim KATTA harfda yaratadi */
+const cleanId = raw => String(raw || '').replace(/[\s​‎‏﻿]+/g, '').toUpperCase();
+
+function render() {
+  const id = cleanId($('hwid').value);
+  const keyEl = $('key'), msg = $('hwidMsg'), copyBtn = $('copyBtn');
+  $('copyMsg').textContent = '';
+  $('keyLabel').textContent = mode === 'license' ? 'Aktivatsiya kaliti' : 'Parolni tiklash kaliti';
+  $('modeNote').textContent = mode === 'license'
+    ? "Mijoz bu kalitni birinchi sozlash oynasidagi «Aktivatsiya kaliti» maydoniga kiritadi. Kalit faqat shu kompyuterda ishlaydi."
+    : "Mijoz kirish oynasida «Parolni unutdingizmi?» ni bosib, kompyuter kodini yuboradi. Bu kalitni o'sha oynaga kiritadi va yangi parol qo'yadi. Faqat shu kompyuterda ishlaydi.";
+  if (!id) {
+    msg.className = 'msg muted';
+    msg.textContent = "Mijoz dasturdagi «Nusxalash» tugmasini bosib yuborgan kodni joylang.";
+    keyEl.className = 'key empty'; keyEl.textContent = 'Machine ID kiriting'; copyBtn.disabled = true;
+    return;
+  }
+  if (!HWID_RE.test(id)) {
+    // Dastur ekranda ID'ni qisqartirib ko'rsatadi ("HWID-ABC...") — ekrandan ko'chirilsa kalit mos kelmaydi
+    msg.className = 'msg bad';
+    msg.textContent = /\.\.\.|…/.test(id) || id.length < 21
+      ? "ID to'liq emas. Ekrandagi qisqartirilgan kod yaramaydi — mijoz «Nusxalash» tugmasini bosib, to'liq kodni yuborsin (HWID- va 16 ta belgi)."
+      : "ID formati noto'g'ri: HWID- dan keyin 16 ta belgi (0–9, A–F) bo'lishi kerak.";
+    keyEl.className = 'key empty'; keyEl.textContent = '—'; copyBtn.disabled = true;
+    return;
+  }
+  msg.className = 'msg ok';
+  msg.textContent = "ID to'g'ri formatda.";
+  keyEl.className = 'key';
+  keyEl.textContent = mode === 'license' ? licenseKey(id, secrets.l) : recoveryKey(id, secrets.r);
+  copyBtn.disabled = false;
+}
+
+function lock() {
+  secrets = null;
+  $('hwid').value = ''; $('pin').value = '';
+  $('key').textContent = ''; $('lockMsg').textContent = '';
+  $('mainView').hidden = true; $('lockBtn').hidden = true; $('lockView').hidden = false;
+  $('subtitle').textContent = 'Faqat egasi uchun';
+}
+
+$('lockForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = $('unlockBtn'), bar = $('bar'), msg = $('lockMsg');
+  if (!PAYLOAD) { msg.className = 'msg bad'; msg.textContent = "Bu shablon fayl. Kalit sahifasini KALIT_SAHIFASI.bat orqali yarating."; return; }
+  btn.disabled = true; msg.textContent = ''; bar.classList.add('on');
+  const fill = bar.firstElementChild; fill.style.width = '0';
+  let result = null;
+  try { result = await unlock($('pin').value, p => { fill.style.width = Math.round(p * 100) + '%'; }); } catch (err) { result = null; }
+  bar.classList.remove('on'); btn.disabled = false;
+  if (!result || !result.l || !result.r) {
+    msg.className = 'msg bad'; msg.textContent = "Parol noto'g'ri.";
+    $('pin').select();
+    return;
+  }
+  secrets = result;
+  $('pin').value = '';
+  $('lockView').hidden = true; $('mainView').hidden = false; $('lockBtn').hidden = false;
+  $('subtitle').textContent = 'Ochiq — ishni tugatgach qulflang';
+  render();
+  $('hwid').focus();
+});
+
+$('showPin').addEventListener('click', () => {
+  const p = $('pin'); const show = p.type === 'password';
+  p.type = show ? 'text' : 'password';
+  $('showPin').textContent = show ? 'Yashir' : "Ko'rsat";
+});
+$('lockBtn').addEventListener('click', lock);
+$('hwid').addEventListener('input', render);
+document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => {
+  mode = b.dataset.mode;
+  document.querySelectorAll('.seg button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  render();
+}));
+
+// "Joylash": bufer API'si fayl sifatida ochilganda bo'lmasligi mumkin — unda tugma yashiriladi, qo'lda joylanadi
+const canPaste = !!(navigator.clipboard && navigator.clipboard.readText);
+if (!canPaste) $('pasteBtn').hidden = true;
+$('pasteBtn').addEventListener('click', async () => {
+  try { $('hwid').value = await navigator.clipboard.readText(); render(); }
+  catch (err) { $('hwidMsg').className = 'msg warn'; $('hwidMsg').textContent = "Buferni o'qib bo'lmadi — maydonni bosib turib, qo'lda joylang."; }
+});
+
+async function copyText(text) {
+  try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); return true; } } catch (err) { /* pastdagi usul */ }
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+  document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
+  ta.remove();
+  return ok;
+}
+$('copyBtn').addEventListener('click', async () => {
+  const text = $('key').textContent.trim();
+  const ok = await copyText(text);
+  $('copyMsg').className = ok ? 'msg ok' : 'msg warn';
+  $('copyMsg').textContent = ok ? 'Nusxalandi.' : "Nusxalab bo'lmadi — kalitni bosib turib, qo'lda nusxalang.";
+});
+
+// Sahifa 5 daqiqa ko'rinmay tursa o'zi qulflanadi (telefon birovning qo'lida qolsa)
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now();
+  else if (secrets && hiddenAt && Date.now() - hiddenAt > 5 * 60 * 1000) lock();
+});
+</script>
+</body>
+</html>

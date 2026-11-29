@@ -76,6 +76,7 @@ import { som } from './money';
 import { registerReportRoutes } from './reports';
 import { registerLicenseRoutes } from './license';
 import { createLicenseMiddleware } from './licenseMiddleware';
+import { registerAdminRecoveryRoutes } from './adminRecovery';
 import { registerFileRoutes } from './files';
 import {
     runMigrations, registerMaintenanceRoutes, startBackupScheduler, tryLockBackup, unlockBackup,
@@ -101,6 +102,7 @@ import { registerRoomQueueRoutes, withTickets } from './roomQueue';
 import { runOwnerDailyReports, runDoctorMorning, notifyDoctorAppointment, registerOwnerBotRoutes, notifyReception, bookingRequestText } from './ownerBot';
 import { sendBackupToOwner } from './backupTelegram';
 import { registerComplaintRoutes } from './complaints';
+import { registerPaymentCorrectionRoutes } from './paymentCorrection';
 import { registerOnlineBookingRoutes } from './onlineBooking';
 import { check as checkPermission, isFinanceRead, isMoneyStrippedRead, canReadFinance, sanitizeAccessControl, checkStaffPerm, actsAs, discountWithinLimit, discountDenied } from './permissions';
 import { makePermChecker } from './staffPerms';
@@ -6651,6 +6653,8 @@ registerClinicalRoutes(app, { prisma, authenticateToken, getScopedClinicId, asse
 registerInpatientRoutes(app, { prisma, authenticateToken, getScopedClinicId });
 registerMultiprofileRoutes(app, { prisma, authenticateToken, getScopedClinicId, upload, uploadsDir });
 registerBillingRoutes(app, { prisma, authenticateToken, getScopedClinicId });
+/* To'lovni tuzatish: usul va bekor qilish (2026-11-28) */
+registerPaymentCorrectionRoutes(app, { prisma, authenticateToken, getScopedClinicId, writeCashAudit });
 registerInventoryRoutes(app, { prisma, authenticateToken, getScopedClinicId });
 registerPatientMergeRoutes(app, { prisma, authenticateToken, requireRole, getScopedClinicId, normalizeUzPhone });
 registerEventRoutes(app, { authenticateToken, getScopedClinicId });
@@ -6659,6 +6663,11 @@ registerReportRoutes(app, { prisma, authenticateToken, getScopedClinicId });
 /* Aktivatsiya va birinchi sozlash. Bu marshrutlar AVTORIZATSIYASIZ
    ishlaydi — ular aynan tizimga hali kirib bo'lmaydigan holat uchun. */
 registerLicenseRoutes(app, { prisma });
+/* Admin parolini tiklash — faqat klinika kompyuterining o'zidan (adminRecovery.ts) */
+registerAdminRecoveryRoutes(app, {
+    prisma,
+    onReset: (username) => loginFailByUser.delete(username.toLowerCase()),
+});
 registerPayrollRoutes(app, { prisma, authenticateToken, getScopedClinicId });
 registerHrRoutes(app, { prisma, authenticateToken, getScopedClinicId });
 registerAttentionRoutes(app, { prisma, authenticateToken, getScopedClinicId });

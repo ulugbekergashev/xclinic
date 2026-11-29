@@ -4,7 +4,7 @@ import {
 } from 'lucide-react';
 import { Modal, Button, Input } from './Common';
 import { VisitCharge } from '../types';
-import { INCOMING_PAYMENT_METHODS, getPaymentMethodLabel } from '../utils/paymentMethods';
+import { getPaymentMethodLabel, clinicPaymentTypes } from '../utils/paymentMethods';
 import { api } from '../services/api';
 import { fmtDateTime, PrintClinic } from '../utils/printDocument';
 import { printReceipt, printReceiptA4, receiptA4Labels } from '../utils/printReceipt';
@@ -44,20 +44,19 @@ interface Props {
     receivedByName?: string;
     role?: string;
     /** Chek shapkasi; `enableReceipts` yoqilgan bo'lsa chek o'zi bosiladi */
-    clinic?: (PrintClinic & { enableReceipts?: boolean }) | null;
+    clinic?: (PrintClinic & { enableReceipts?: boolean; paymentMethods?: string | null }) | null;
     onDone?: () => void;
     addToast?: (type: 'success' | 'error' | 'info', msg: string) => void;
 }
 
 type Split = { method: string; amount: string };
-type Paid = { lines: { name: string; amount: number }[]; total: number; methods: { method: string; amount: number }[]; left: number; number: string; at: Date };
+type Paid = { lines: { name: string; amount: number }[]; total: number; methods: { method: string; amount: number; label?: string }[]; left: number; number: string; at: Date };
 
 const num = (v: number) => Math.round(v || 0).toLocaleString('uz-UZ').replace(/,/g, ' ');
 const round2 = (v: number) => Math.round(v * 100) / 100;
 const remainingOf = (c: VisitCharge) => round2(c.total - (c.paidAmount || 0));
 /** «200 000» → 200000 — kassir bo'sh joy bilan ham yozadi */
 const parseSum = (v: string) => Number(String(v).replace(/[^\d.]/g, '')) || 0;
-const METHODS = INCOMING_PAYMENT_METHODS.filter(m => m !== 'Balance');
 
 export const ChargePaymentModal: React.FC<Props> = ({
     isOpen, onClose, patientName, charges, patientId, receivedByName, role, clinic, onDone, addToast,
@@ -90,7 +89,10 @@ export const ChargePaymentModal: React.FC<Props> = ({
     /** Belgilangan qatorlar (id). Sukut bo'yicha — hammasi. */
     const [picked, setPicked] = useState<Set<string>>(new Set());
     const [amount, setAmount] = useState('');
-    const [method, setMethod] = useState('Cash');
+    /* Usul — klinika yoqqan to'lov turining id si (Sozlamalar → To'lov turlari) */
+    const [method, setMethod] = useState('cash');
+    const types = useMemo(() => clinicPaymentTypes(clinic), [clinic]);
+    const typeOf = (id: string) => types.find(x => x.id === id) || types[0];
     /** Qo'shimcha usullar — «Boshqa usul qo'shish». Asosiy usulga qolgani tushadi. */
     const [extra, setExtra] = useState<Split[]>([]);
     const [saving, setSaving] = useState(false);
@@ -102,6 +104,9 @@ export const ChargePaymentModal: React.FC<Props> = ({
     const [refundFor, setRefundFor] = useState<VisitCharge | null>(null);
     const [refundVal, setRefundVal] = useState('');
     const [refundReason, setRefundReason] = useState('');
+    /* Qaytarish usuli (2026-11-28). Ilgari doim 'Cash' yuborilardi: karta bilan
+       olingan pul qaytarilsa ham yashikdagi naqd kamayardi va kassa mos kelmasdi. */
+    const [refundMethod, setRefundMethod] = useState<'Cash' | 'Card' | 'Click' | 'Transfer' | 'Balance'>('Cash');
     const [refundError, setRefundError] = useState('');
 
     /* Imzo (`sig`) qatorlar RO'YXATI yoki SUMMASI o'zgarganda yangilanadi —
@@ -117,7 +122,7 @@ export const ChargePaymentModal: React.FC<Props> = ({
         const all = new Set(unpaid.map(c => c.id));
         setPicked(all);
         setAmount(String(round2(unpaid.reduce((s, c) => s + remainingOf(c), 0))));
-        setMethod('Cash');
+        setMethod('cash');
         setExtra([]);
         setError('');
         setDiscountFor(null);
@@ -161,8 +166,9 @@ export const ChargePaymentModal: React.FC<Props> = ({
         const perCharge = allocate(sum);
         const ids = Object.keys(perCharge);
         if (ids.length === 0) { setError(t('chargepaymentmodal.qator_tanlanmagan')); return; }
-        const methods = [{ method, amount: mainSum }, ...extra.map(p => ({ method: p.method, amount: parseSum(p.amount) }))]
-            .filter(p => p.amount > 0);
+        const methods = [{ id: method, amount: mainSum }, ...extra.map(p => ({ id: p.method, amount: parseSum(p.amount) }))]
+            .filter(p => p.amount > 0)
+            .map(p => ({ method: typeOf(p.id).base, label: typeOf(p.id).label, amount: p.amount }));
 
         setSaving(true);
         try {
@@ -170,7 +176,7 @@ export const ChargePaymentModal: React.FC<Props> = ({
                 chargeIds: ids,
                 perCharge,
                 receivedByName,
-                ...(methods.length > 1 ? { payments: methods } : { method }),
+                ...(methods.length > 1 ? { payments: methods } : { method: methods[0]?.method || 'Cash', methodLabel: methods[0]?.label || null }),
             });
             const paid: Paid = {
                 lines: ids.map(id => ({ name: unpaid.find(c => c.id === id)?.name || '', amount: perCharge[id] })),
@@ -202,7 +208,7 @@ export const ChargePaymentModal: React.FC<Props> = ({
             lines: p.lines.map(l => ({ name: l.name, quantity: 1, total: l.amount })),
             summary: [
                 { label: t('payment.total'), value: `${num(p.total)} ${t('ui.som')}`, strong: true },
-                ...p.methods.map(m => ({ label: getPaymentMethodLabel(m.method), value: num(m.amount) })),
+                ...p.methods.map(m => ({ label: m.label || getPaymentMethodLabel(m.method), value: num(m.amount) })),
                 ...(p.left > 0 ? [{ label: t('cpay.leftLabel'), value: `${num(p.left)} ${t('ui.som')}` }] : []),
             ],
             footer: t('receiptmodal.thanks'),
@@ -238,7 +244,7 @@ export const ChargePaymentModal: React.FC<Props> = ({
         }
         setBusyId(refundFor.id);
         try {
-            await api.payments.refund(refundFor.id, { amount: value, method: 'Cash', reason: refundReason.trim() || undefined });
+            await api.payments.refund(refundFor.id, { amount: value, method: refundMethod, reason: refundReason.trim() || undefined });
             addToast?.('success', t('finance.cash.returned'));
             setRefundFor(null);
             setRefundReason('');
@@ -276,7 +282,7 @@ export const ChargePaymentModal: React.FC<Props> = ({
                         ))}
                         <div className="flex items-center gap-3 px-3 py-3 bg-elevated">
                             <span className="text-sm font-bold text-ink flex-1">
-                                {t('payment.total')} · {done.methods.map(m => getPaymentMethodLabel(m.method)).join(' + ')}
+                                {t('payment.total')} · {done.methods.map(m => m.label || getPaymentMethodLabel(m.method)).join(' + ')}
                             </span>
                             <span className="text-lg font-black tabular-nums text-emerald-700 dark:text-emerald-300">{num(done.total)}</span>
                         </div>
@@ -364,9 +370,14 @@ export const ChargePaymentModal: React.FC<Props> = ({
                         <div>
                             <p className="text-xs font-semibold text-muted mb-1.5">{t('advance.method')}</p>
                             <div role="group" aria-label={t('advance.method')} className="flex flex-wrap gap-2">
-                                {METHODS.map(m => (
-                                    <button key={m} type="button" aria-pressed={method === m} onClick={() => setMethod(m)} className={chip(method === m)}>
-                                        {getPaymentMethodLabel(m)}
+                                {types.map(x => (
+                                    <button key={x.id} type="button" aria-pressed={method === x.id} onClick={() => {
+                                        setMethod(x.id);
+                                        /* Qo'shimcha usul asosiysi bilan bir xil bo'lib qolmasin */
+                                        setExtra(s => s.map(p => p.method === x.id
+                                            ? { ...p, method: types.find(y => y.id !== x.id && !s.some(q => q.method === y.id))?.id || p.method } : p));
+                                    }} className={chip(method === x.id)}>
+                                        {x.label}
                                     </button>
                                 ))}
                             </div>
@@ -375,7 +386,7 @@ export const ChargePaymentModal: React.FC<Props> = ({
                                     <select value={p.method} aria-label={t('advance.method')}
                                         onChange={e => setExtra(s => s.map((x, j) => (j === i ? { ...x, method: e.target.value } : x)))}
                                         className="h-10 px-2 rounded-xl border border-line bg-surface text-sm text-ink">
-                                        {METHODS.filter(m => m !== method).map(m => <option key={m} value={m}>{getPaymentMethodLabel(m)}</option>)}
+                                        {types.filter(x => x.id !== method).map(x => <option key={x.id} value={x.id}>{x.label}</option>)}
                                     </select>
                                     <input inputMode="numeric" value={p.amount} placeholder={t('chargepaymentmodal.summa')} aria-label={t('chargepaymentmodal.summa')}
                                         onChange={e => setExtra(s => s.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))}
@@ -386,12 +397,12 @@ export const ChargePaymentModal: React.FC<Props> = ({
                             ))}
                             {extra.length > 0 && (
                                 <p className={`mt-1.5 text-xs ${mainSum > 0 ? 'text-muted' : 'text-red-600 dark:text-red-400 font-semibold'}`}>
-                                    {fill(t('cpay.mainGets'), getPaymentMethodLabel(method), num(Math.max(0, mainSum)))}
+                                    {fill(t('cpay.mainGets'), typeOf(method)?.label || '', num(Math.max(0, mainSum)))}
                                 </p>
                             )}
                             {extra.length < 2 && (
                                 <button type="button"
-                                    onClick={() => setExtra(s => [...s, { method: METHODS.find(m => m !== method && !s.some(x => x.method === m)) || 'Card', amount: '' }])}
+                                    onClick={() => setExtra(s => [...s, { method: types.find(x => x.id !== method && !s.some(y => y.method === x.id))?.id || types[0]?.id || 'cash', amount: '' }])}
                                     className="mt-2 text-xs font-semibold text-primary-600 dark:text-primary-400 hover:underline inline-flex items-center gap-1">
                                     <Plus className="w-3 h-3" /> {t('cpay.addMethod')}
                                 </button>
@@ -420,7 +431,7 @@ export const ChargePaymentModal: React.FC<Props> = ({
                                         <p className="text-sm text-ink truncate">{c.name}</p>
                                         <p className="text-[11px] text-faint">{t('visit.paidShort')} {num(c.paidAmount)}</p>
                                     </div>
-                                    <button type="button" onClick={() => { setRefundFor(c); setRefundVal(String(c.paidAmount || 0)); setRefundError(''); }}
+                                    <button type="button" onClick={() => { setRefundFor(c); setRefundVal(String(c.paidAmount || 0)); setRefundError(''); setRefundMethod('Cash'); }}
                                         className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-900/20 hover:bg-red-100">
                                         <Undo2 className="w-3.5 h-3.5" /> {t('finance.cash.refund')}
                                     </button>
@@ -468,7 +479,22 @@ export const ChargePaymentModal: React.FC<Props> = ({
                     <div className="space-y-3">
                         <div className="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg">
                             <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                            <p className="text-xs text-amber-800 dark:text-amber-200">{t('chargepaymentmodal.yashiqdan_naqd_chiqadi_va')}</p>
+                            <p className="text-xs text-amber-800 dark:text-amber-200">{refundMethod === 'Cash'
+                                ? t('chargepaymentmodal.yashiqdan_naqd_chiqadi_va')
+                                : refundMethod === 'Balance' ? t('cpay.refundToBalance') : t('fix.terminalNote')}</p>
+                        </div>
+                        <div role="group" aria-label={t('cpay.refundMethod')}>
+                            <p className="text-xs font-semibold text-muted mb-1.5">{t('cpay.refundMethod')}</p>
+                            <div className="flex flex-wrap gap-1.5">
+                                {(['Cash', 'Card', 'Click', 'Transfer', ...(refundFor.patientId ? ['Balance'] : [])] as const).map(m => (
+                                    <button key={m} type="button" aria-pressed={refundMethod === m} onClick={() => setRefundMethod(m as any)}
+                                        className={`h-9 px-3 rounded-lg text-[13px] font-semibold border transition-colors ${refundMethod === m
+                                            ? 'bg-primary-600 text-white border-primary-600'
+                                            : 'bg-surface text-ink border-line hover:border-primary-400'}`}>
+                                        {m === 'Balance' ? t('cpay.toAdvance') : getPaymentMethodLabel(m)}
+                                    </button>
+                                ))}
+                            </div>
                         </div>
                         <Input type="number" label={t('chargepaymentmodal.qaytariladigan_summa')} value={refundVal}
                             onChange={(e) => { setRefundVal(e.target.value); setRefundError(''); }} autoFocus

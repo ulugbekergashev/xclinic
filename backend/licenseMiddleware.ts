@@ -11,6 +11,8 @@ export const createLicenseMiddleware = (prisma: any) => {
             '/api/license/activate',
             '/api/license/setup',
             '/api/auth/login',
+            '/api/auth/recovery-info',
+            '/api/auth/admin-recover',
             '/api/network-info'
         ];
 

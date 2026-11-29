@@ -1482,6 +1482,7 @@ ${routeHtml}
                 clinic={currentClinic}
                 addToast={addToast}
                 onPatientCreated={onPatientAdded}
+                discountLimit={permsFor(userRole, currentClinic).limit('money', 'discount')}
                 onDone={() => { loadDue(); loadOwner(); }}
             />
         )}

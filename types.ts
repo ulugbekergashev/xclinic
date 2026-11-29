@@ -147,6 +147,8 @@ export interface Transaction {
   createdAt?: string | null; // to'lov qabul qilingan aniq vaqt (eski yozuvlarda yo'q)
   receivedById?: string | null;   // pulni kim qabul qildi (server yozadi)
   receivedByName?: string | null;
+  /** Klinika sozlagan to'lov turining aniq nomi («Humo terminal») — 0053. Hisob `type` bo'yicha. */
+  methodLabel?: string | null;
   discountPercent?: number; // Chegirma foizi (0-100)
   discountAmount?: number;  // Chegirma summasi
   /** Chek xizmat qatorlariga (`VisitCharge`) bog'langanmi. Bunday chekni
@@ -576,6 +578,8 @@ export interface Clinic {
   telegramChatId?: string | null;
   /** Tahlil natijasi tayyor bo'lganda bemorga PDF o'zi ketadi. Migratsiya 0043. */
   labResultAutoSend?: boolean;
+  /** To'lov turlari (0053): JSON `{on, custom}` — `shared/paymentTypes.ts`. Bo'sh — standart. */
+  paymentMethods?: string | null;
   /** Oldindan bosilgan blanka: chekkalar (mm) va shapkasiz chop etish. Migratsiya 0044. */
   printTopMm?: number | null;
   printBottomMm?: number | null;

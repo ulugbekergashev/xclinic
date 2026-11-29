@@ -240,7 +240,9 @@ test.describe('Bemor kartasi — joriy qabul paneli', () => {
            «+N» ortida turadi, shuning uchun qatorlar avval ochiladi. */
         await go(page, '/reception');
         await expect(page.getByRole('heading', { name: 'Bugun klinikada' })).toBeVisible({ timeout: 15_000 });
-        const seat = page.getByRole('button', { name: new RegExp(`^Kartaviy${n}`) }).first();
+        /* Ism tugmasi — avatar burchagidagi «…: Chaqirish» karnayi emas
+           (2026-11-27 dan u ham shu ism bilan boshlanadi) */
+        const seat = page.getByRole('button', { name: new RegExp(`^Kartaviy${n}[^:]*$`) }).first();
         for (let i = 0; i < 12 && !(await seat.isVisible()); i++) {
             const more = page.getByRole('button', { name: /hammasini ko'rsatish/ }).first();
             if (!(await more.count())) { await page.waitForTimeout(500); continue; }

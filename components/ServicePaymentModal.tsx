@@ -5,7 +5,9 @@ import { Patient } from '../types';
 import { api } from '../services/api';
 import { useLanguage } from '../context/LanguageContext';
 import { formatMoney } from '../utils/format';
-import { INCOMING_PAYMENT_METHODS, getPaymentMethodLabel } from '../utils/paymentMethods';
+import { getPaymentMethodLabel, clinicPaymentTypes } from '../utils/paymentMethods';
+import { PayMethodPanel, PayState, EMPTY_PAY, discountOf, partsOf, PayPart } from './payment/PayMethodPanel';
+import { distributeDiscount, maxLineDiscount } from '../shared/paymentTypes';
 import { validatePatient } from '../shared/validation';
 import { fmtDateTime, PrintClinic } from '../utils/printDocument';
 import { printReceipt, printReceiptA4, receiptA4Labels } from '../utils/printReceipt';
@@ -74,7 +76,7 @@ interface Props {
     services: ServiceOption[];
     receivedByName?: string;
     /** Chek shapkasi. `enableReceipts` yoqilgan bo'lsa chek o'zi bosishga ketadi. */
-    clinic?: (PrintClinic & { enableReceipts?: boolean }) | null;
+    clinic?: (PrintClinic & { enableReceipts?: boolean; paymentMethods?: string | null }) | null;
     onDone?: () => void;
     /** Oyna ichida yangi bemor yaratildi — ilova ro'yxati uni bilib qo'ysin */
     onPatientCreated?: (p: Patient) => void;
@@ -83,6 +85,8 @@ interface Props {
        uni bilmay ikkinchi marta yozib qo'ymasin (audit, 2026-11-22). */
     onPayDebt?: (p: Patient) => void;
     addToast?: (type: 'success' | 'error' | 'info', msg: string) => void;
+    /** «Pul → Chegirma» chegarasi, % (ega — 100). 0 yoki berilmasa — chegirma tugmasi yo'q. */
+    discountLimit?: number;
 }
 
 type Line = { key: string; serviceId?: number; name: string; price: number; qty: number };
@@ -94,12 +98,17 @@ type PaidReceipt = {
     lines: Line[];
     total: number;
     method: string;
+    /** Chegirma, so'm (0 — yo'q) */
+    discount: number;
+    /** Usullar bo'yicha (naqd + karta) */
+    parts: PayPart[];
     number: string;
     at: Date;
 };
 
 export const ServicePaymentModal: React.FC<Props> = ({
     isOpen, onClose, patient, services, receivedByName, clinic, onDone, onPatientCreated, onPayDebt, addToast,
+    discountLimit = 0,
 }) => {
     const { t } = useLanguage();
 
@@ -113,7 +122,8 @@ export const ServicePaymentModal: React.FC<Props> = ({
     const target = patient || picked;
 
     const [lines, setLines] = useState<Line[]>([]);
-    const [method, setMethod] = useState('Cash');
+    const [pay, setPay] = useState<PayState>(EMPTY_PAY);
+    const types = useMemo(() => clinicPaymentTypes(clinic), [clinic]);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
     const [receipt, setReceipt] = useState<PaidReceipt | null>(null);
@@ -168,7 +178,7 @@ export const ServicePaymentModal: React.FC<Props> = ({
         setLines([]); setError(''); setReceipt(null);
         /* Usul ham: oldingi bemor karta bilan to'lagan bo'lsa, keyingisi
            jimgina «Karta» bo'lib ketmasin — kassa kitobi usul bo'yicha yig'adi. */
-        setMethod('Cash');
+        setPay(EMPTY_PAY);
         createdRef.current = {}; setCreatedCount(0);
     };
 
@@ -180,6 +190,17 @@ export const ServicePaymentModal: React.FC<Props> = ({
     }, [isOpen]);
 
     const total = useMemo(() => lines.reduce((s, l) => s + l.price * l.qty, 0), [lines]);
+    /* Chegirmadan keyingi summa va usullar bo'yicha qismlar */
+    const maxDiscount = useMemo(() => maxLineDiscount(lines.map(l => ({ gross: l.price * l.qty })), discountLimit), [lines, discountLimit]);
+    const discount = discountOf(total, pay.discount, discountLimit, maxDiscount);
+    const net = total - discount;
+    const parts = useMemo(() => partsOf(net, pay, types), [net, pay, types]);
+    /* Chegirma qatorlarga — har qator o'z chegarasida va kamida 1 so'm (server shuni
+       tekshiradi). Taqsimlab bo'lmasa — null va to'lov tugmasi o'chadi: qatorlar
+       yaratilib, keyin rad etilib, oyna qulflanib qolmasin (sharh, 2026-11-28). */
+    const lineDisc = useMemo(
+        () => distributeDiscount(lines.map(l => ({ key: l.key, gross: l.price * l.qty })), discount, discountLimit),
+        [lines, discount, discountLimit]);
     const quantities = useMemo(
         () => Object.fromEntries(lines.map(l => [l.key, l.qty])),
         [lines],
@@ -249,8 +270,11 @@ export const ServicePaymentModal: React.FC<Props> = ({
             ],
             lines: r.lines.map(l => ({ name: l.name, quantity: l.qty, total: l.price * l.qty })),
             summary: [
+                ...(r.discount > 0 ? [{ label: t('pay.discount'), value: `−${formatMoney(r.discount)} ${t('ui.som')}` }] : []),
                 { label: t('payment.total'), value: `${formatMoney(r.total)} ${t('ui.som')}`, strong: true },
-                { label: t('ui.tolov_usuli'), value: getPaymentMethodLabel(r.method) },
+                ...(r.parts.length > 1
+                    ? r.parts.map(p => ({ label: p.label, value: `${formatMoney(p.amount)} ${t('ui.som')}` }))
+                    : [{ label: t('ui.tolov_usuli'), value: r.parts[0]?.label || getPaymentMethodLabel(r.method) }]),
             ],
             footer: t('receiptmodal.thanks'),
         };
@@ -274,6 +298,7 @@ export const ServicePaymentModal: React.FC<Props> = ({
                   bir xil: `serviceId` saqlanadi, ya'ni shifokor ulushi va
                   xizmat bo'yicha hisobot ishlaydi. */
             const ids: string[] = [];
+            if (!lineDisc) { setError(t('pay.discountTooBig')); return; }
             for (const l of lines) {
                 let id = createdRef.current[l.key];
                 if (!id) {
@@ -285,6 +310,7 @@ export const ServicePaymentModal: React.FC<Props> = ({
                         name: l.name,
                         unitPrice: l.price,
                         quantity: l.qty,
+                        ...(lineDisc[l.key] ? { discount: lineDisc[l.key] } : {}),
                         source: 'Service',
                         ...(l.serviceId ? { serviceId: l.serviceId } : {}),
                     } as any);
@@ -300,12 +326,18 @@ export const ServicePaymentModal: React.FC<Props> = ({
             /* 2) Va darhol to'lanadi — kassadagi oddiy to'lov bilan bir xil
                   chaqiruv. Qisman to'lov bu yerda yo'q: odam xizmatni tanlab
                   turib to'lamoqchi, ya'ni summa to'liq. */
-            const paid: any = await api.payments.pay({ chargeIds: ids, method, receivedByName } as any);
+            const paid: any = await api.payments.pay({
+                chargeIds: ids,
+                method: parts[0]?.method || 'Cash',
+                methodLabel: parts[0]?.label || null,
+                ...(parts.length > 1 ? { payments: parts.map(p => ({ method: p.method, amount: p.amount, label: p.label })) } : {}),
+                receivedByName,
+            } as any);
 
             /* 3) Oyna YOPILMAYDI — chek shu yerda. Raqam kassa jurnalidagi
                   bilan bir xil ko'rinishda (`ReceiptModal`). */
             const done: PaidReceipt = {
-                patientName, lines, total, method,
+                patientName, lines, total: net, method: parts[0]?.method || 'Cash', discount, parts,
                 number: String(paid?.transaction?.id || ids[0]).slice(0, 6).toUpperCase(),
                 at: new Date(),
             };
@@ -345,7 +377,7 @@ export const ServicePaymentModal: React.FC<Props> = ({
                         ))}
                         <div className="flex items-center gap-3 px-3 py-3 bg-elevated">
                             <span className="text-sm font-bold text-ink flex-1">
-                                {t('payment.total')} · {getPaymentMethodLabel(receipt.method)}
+                                {t('payment.total')} · {receipt.parts.map(p => p.label).join(' + ') || getPaymentMethodLabel(receipt.method)}
                             </span>
                             <span className="text-lg font-black tabular-nums text-primary">{formatMoney(receipt.total)}</span>
                         </div>
@@ -372,7 +404,7 @@ export const ServicePaymentModal: React.FC<Props> = ({
     }
 
     /* Bitta shart: xizmat tanlangan. Bemor ixtiyoriy. */
-    const canSubmit = lines.length > 0;
+    const canSubmit = lines.length > 0 && net > 0 && !!lineDisc;
 
     return (
         <Modal isOpen={isOpen} onClose={closeIfIdle} title={t('payment.title')} className="max-w-2xl">
@@ -426,21 +458,16 @@ export const ServicePaymentModal: React.FC<Props> = ({
                     </div>
                 )}
 
-                {/* ── To'lov usuli ─────────────────────────────────────── */}
-                <div>
-                    <p className="text-xs font-semibold text-muted mb-1.5">{t('advance.method')}</p>
-                    <div className="flex flex-wrap gap-2">
-                        {/* «Balansdan» YO'Q: balans tushunchasi olib tashlandi. */}
-                        {INCOMING_PAYMENT_METHODS.filter(m => m !== 'Balance').map(m => (
-                            <button key={m} type="button" onClick={() => setMethod(m)} aria-pressed={method === m}
-                                className={`px-3.5 h-11 rounded-xl text-sm font-semibold border transition-colors ${method === m
-                                    ? 'bg-primary-500/12 text-primary border-primary-500/40'
-                                    : 'bg-surface text-muted border-line hover:border-primary-400'}`}>
-                                {getPaymentMethodLabel(m)}
-                            </button>
-                        ))}
-                    </div>
-                </div>
+                {/* ── To'lov usuli, bo'lib to'lash, chegirma, qaytim ───── */}
+                <PayMethodPanel
+                    types={types}
+                    value={pay}
+                    onChange={setPay}
+                    gross={total}
+                    discountLimit={discountLimit}
+                    maxDiscount={maxDiscount}
+                    disabled={locked || saving}
+                />
 
                 {/* ── Bemor: IXTIYORIY, sukut bo'yicha yopiq ───────────────
                     Xizmat va to'lovdan KEYIN turadi: ukolga kelgan odam uchun
@@ -496,10 +523,19 @@ export const ServicePaymentModal: React.FC<Props> = ({
                     )}
                     <div className="flex items-center gap-3">
                         <div className="min-w-0 flex-1">
-                            <p className="text-xs font-semibold text-muted">{t('payment.total')}</p>
-                            <p className={`text-2xl font-black tabular-nums leading-tight ${total > 0 ? 'text-primary' : 'text-faint'}`}>
-                                {formatMoney(total)}
+                            <p className="text-xs font-semibold text-muted">
+                                {t('payment.total')}
+                                {discount > 0 && <span className="ml-1.5 line-through text-faint tabular-nums">{formatMoney(total)}</span>}
                             </p>
+                            <p data-testid="pay-net" className={`text-2xl font-black tabular-nums leading-tight ${net > 0 ? 'text-primary' : 'text-faint'}`}>
+                                {formatMoney(net)}
+                            </p>
+                            {/* Qaysi usul bilan — tugma yonida ham ko'rinsin («500 000 — Karta») */}
+                            {net > 0 && (
+                                <p className="text-[13px] font-semibold text-ink truncate">
+                                    {parts.map(p => parts.length > 1 ? `${p.label} ${formatMoney(p.amount)}` : p.label).join(' + ')}
+                                </p>
+                            )}
                         </div>
                         <Button variant="secondary" onClick={closeIfIdle} disabled={saving}>
                             {t('common.cancel')}

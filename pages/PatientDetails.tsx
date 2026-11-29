@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { formatMoney, formatDate, formatDoctorName, formatFullName } from '../utils/format';
-import { getPaymentMethodLabel } from '../utils/paymentMethods';
+import { getPaymentMethodLabel, txMethodLabel } from '../utils/paymentMethods';
 import { toast } from '../services/toast';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, CreditCard, Printer, UserCheck, Plus, ChevronRight, FlaskConical, Scan } from 'lucide-react';
@@ -33,6 +33,7 @@ import { maskPhone, permsFor } from '../utils/accessControl';
 import { printPatientCard } from '../utils/printPatientCard';
 
 import { ReceiptModal } from '../components/ReceiptModal';
+import { PaymentFixModal, canFixPayment } from '../components/finance/PaymentFixModal';
 
 interface PatientDetailsProps {
    /* IXTIYORIY: komponent uni URL dan ham oladi
@@ -236,6 +237,16 @@ export const PatientDetails: React.FC<PatientDetailsProps> = ({
       klinika egasi, 2026-11-21. Hamshira emas: server bemor yozuvini unga
       ochmaydi (`PUT /api/patients/:id`), tugma ko'rinib saqlamasa yomonroq. */
    const perms = permsFor(userRole, currentClinic);
+   /* To'lovni tuzatish (2026-11-28) — kassadagi bilan bir xil oyna va qoida */
+   const [fixingTx, setFixingTx] = useState<Transaction | null>(null);
+   /* Bekor qilingan chek darhol yo'qolsin — ilova ro'yxati keyinroq yangilanadi */
+   const [voidedTx, setVoidedTx] = useState<Set<string>>(() => new Set());
+   const fixRights = {
+      owner: userRole === UserRole.CLINIC_ADMIN,
+      canEdit: perms.flag('money', 'payEdit') || perms.flag('money', 'payDelete'),
+      canTake: perms.flag('money', 'payCreate'),
+      me: currentUserName,
+   };
    /* «Xodimlar → Ruxsatlar → Bemorlar» bo'yicha (server ham shunday) */
    const canEditAnamnesis = perms.can('patients', 'card', 'edit');
    /* «yangilandi … · …» — allergiya o'zgarsa yangi belgi `summary` bilan
@@ -654,7 +665,7 @@ export const PatientDetails: React.FC<PatientDetailsProps> = ({
 
    // Filter related data
    const patientAppointments = (effAppointments || []).filter(a => a && a.patientId === patient.id);
-   const patientTransactions = (effTransactions || []).filter(t => {
+   const patientTransactions = (effTransactions || []).filter(t => !voidedTx.has(t.id)).filter(t => {
       // Priority 1: Match by ID (new data)
       if (t.patientId) {
          return t.patientId === patient.id;
@@ -1070,7 +1081,7 @@ export const PatientDetails: React.FC<PatientDetailsProps> = ({
                                           <span className="block text-xs text-muted">
                                              {[
                                                 when && !Number.isNaN(when.getTime()) ? formatDate(when) : '',
-                                                getPaymentMethodLabel(tx.type),
+                                                txMethodLabel(tx),
                                                 tx.discountPercent ? `${t('finance.table.discount')} −${tx.discountPercent}%` : '',
                                                 tx.receivedByName || '',
                                              ].filter(Boolean).join(' · ')}
@@ -1078,8 +1089,14 @@ export const PatientDetails: React.FC<PatientDetailsProps> = ({
                                        </span>
                                        <span className="tabular-nums font-semibold text-ink whitespace-nowrap">{formatMoney(Number(tx.amount) || 0)} UZS</span>
                                        {tx.status !== 'Paid' && <Badge status={tx.status} />}
-                                       {/* Chek TAHRIRLANMAYDI, faqat chop etiladi: xato chek
-                                           kassada qaytarish bilan yopiladi va iz qoldiradi. */}
+                                       {/* Xato chek — «Tuzatish»: usul yoki bekor qilish
+                                           (2026-11-28). Ilgari bu yerda faqat chop etish bor edi. */}
+                                       {tx.linkedToCharges && canFixPayment(tx, fixRights) && (
+                                          <button type="button" onClick={() => setFixingTx(tx)}
+                                             className="h-8 px-2.5 rounded-lg text-[13px] font-semibold text-primary-700 dark:text-primary-300 hover:bg-primary-50 dark:hover:bg-primary-900/30">
+                                             {t('fix.button')}
+                                          </button>
+                                       )}
                                        <button type="button" title={t('common.print')} aria-label={t('common.print')}
                                           onClick={() => { setReceiptTransaction(tx); setIsReceiptModalOpen(true); }}
                                           className="w-8 h-8 grid place-items-center rounded-lg text-faint hover:text-primary-600 hover:bg-elevated">
@@ -1122,6 +1139,7 @@ export const PatientDetails: React.FC<PatientDetailsProps> = ({
                clinic={currentClinic}
                addToast={(type, msg) => type === 'error' ? toast.error(msg) : toast.success(msg)}
                onDone={() => reloadClinical()}
+               discountLimit={perms.limit('money', 'discount')}
                onPayDebt={() => { setIsAdvanceOpen(false); setIsChargeModalOpen(true); }}
             />
 
@@ -1388,7 +1406,19 @@ export const PatientDetails: React.FC<PatientDetailsProps> = ({
                <Button variant="secondary" onClick={() => setIsAssignDoctorModalOpen(false)}>{t('common.close')}</Button>
             </div>
          </Modal>
-         
+
+         <PaymentFixModal
+            clinic={currentClinic}
+            tx={fixingTx}
+            onClose={() => setFixingTx(null)}
+            onChanged={(kind, txId) => {
+               if (kind === 'void') setVoidedTx(prev => new Set(prev).add(txId));
+               setHistoryTick(n => n + 1);
+               reloadClinical();
+            }}
+            onRepay={() => setIsChargeModalOpen(true)}
+         />
+
          <ReceiptModal
             isOpen={isReceiptModalOpen}
             onClose={() => setIsReceiptModalOpen(false)}

@@ -331,12 +331,35 @@ async function anomalyLines(prisma: any, clinicId: string, day: string): Promise
     return detectAnomalies(pt.get(day) || { revenue: 0, visits: 0, noShow: 0 }, history);
 }
 
+/** «🔁 To'lov tuzatishlari: 3 — bekor qilingan 2, usul o'zgargan 1 (naqd → naqdsiz 1)» */
+export async function correctionLine(prisma: any, clinicId: string, day: string): Promise<string | null> {
+    const rows = await prisma.cashAuditLog.findMany({
+        where: { clinicId, date: day, action: { in: ['Void', 'Method'] } },
+        select: { action: true, summary: true },
+    });
+    if (!rows.length) return null;
+    const voids = rows.filter((r: any) => r.action === 'Void').length;
+    const methods = rows.filter((r: any) => r.action === 'Method');
+    const fromCash = methods.filter((r: any) => /— Naqd →/.test(r.summary || '')).length;
+    const parts = [
+        voids ? `bekor qilingan ${voids}` : '',
+        methods.length ? `usul o'zgargan ${methods.length}${fromCash ? ` (naqd → naqdsiz ${fromCash})` : ''}` : '',
+    ].filter(Boolean);
+    return `🔁 To'lov tuzatishlari: <b>${rows.length}</b> — ${parts.join(', ')}. Batafsil: Kassa → jurnal`;
+}
+
 /** Bir kunlik hisobot. Kun butunlay bo'sh bo'lsa (dam olish) — null: bo'sh xabar ketmaydi. */
 export async function buildDailyReport(prisma: any, clinic: Clinic & { anomalyAlert?: boolean }, day: string, yesterday: boolean): Promise<string | null> {
     const sum = await summaryBody(prisma, clinic.id, day, day);
     if (sum.empty) return null;
     /* «⚠️ Diqqat» — g'ayrioddiy kun (0052). Xatosi hisobotni to'smaydi. */
     const warn = clinic.anomalyAlert === false ? [] : await anomalyLines(prisma, clinic.id, day).catch(() => [] as string[]);
+    /* To'lov tuzatishlari (2026-11-28) — har biri egaga darhol ham boradi,
+       bu yerda kunning yig'indisi. Bo'lmasa qator yo'q. */
+    if (clinic.anomalyAlert !== false) {
+        const fixes = await correctionLine(prisma, clinic.id, day).catch(() => null);
+        if (fixes) warn.push(fixes);
+    }
     const lines = [
         `📊 <b>${yesterday ? 'Kechagi hisobot' : 'Kunlik hisobot'}</b> — ${ddmmyyyy(day)}`,
         esc(clinic.name),

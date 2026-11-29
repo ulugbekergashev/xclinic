@@ -81,7 +81,7 @@ const fieldAbnormal = (key: string, value: any): boolean => {
 };
 
 const INPUT_CLASS =
-    'w-full px-3 py-2 border border-line rounded-xl bg-canvas ' +
+    'w-full px-3 py-2 border border-line rounded-xl bg-surface ' +
     'text-ink text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500 ' +
     'disabled:text-muted';
 

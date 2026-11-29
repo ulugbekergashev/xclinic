@@ -192,7 +192,7 @@ export const VisitActions: React.FC<ActionsProps> = ({
     if (!onResume && !onShowToday && !showFinish && !showNew) return null;
 
     return (
-        <div className="pt-4 border-t border-line flex flex-wrap items-center justify-end gap-2">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             {onResume && (
                 <button type="button" onClick={onResume} disabled={busy} className={lightBtn}>
                     <Play className="w-4 h-4" /> {t('visit.continue')}

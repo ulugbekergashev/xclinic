@@ -334,6 +334,8 @@ model Transaction {
   /// bo'lgani uchun FK emas — id va ism nusxasi saqlanadi.
   receivedById    String?
   receivedByName  String?
+  /// Kassir tanlagan aniq to'lov turi nomi (0053): «Humo terminal», «Payme». Hisob — `type` bo'yicha.
+  methodLabel     String?
   clinic          Clinic          @relation(fields: [clinicId], references: [id])
   patient         Patient?        @relation(fields: [patientId], references: [id])
   visit           Visit?          @relation(fields: [visitId], references: [id])
@@ -547,6 +549,8 @@ model Clinic {
   doctorNotify            Boolean                    @default(true)
   /// Kunlik hisobotda «⚠️ Diqqat» (g'ayrioddiy kun) bo'limi. 0052.
   anomalyAlert            Boolean                    @default(true)
+  /// To'lov turlari (0053): JSON {on: string[], custom: {id,label,base}[]}; NULL — standart
+  paymentMethods          String?
   /// Saytdan yozilish (havola + /book) va avtomatik tasdiqlash. Dastlab o'chiq. 0046.
   onlineBookingEnabled    Boolean                    @default(false)
   bookingAutoConfirm      Boolean                    @default(false)

@@ -17,11 +17,6 @@ import { LabValues, LabValuesStatus } from './LabValues';
    bemor ketgandan keyin keladi («baribir yakunlash») va uni ko'rmasdan
    qoldirib bo'lmaydi. Ko'rilmagan natija hammaga shunday deb ko'rinadi. */
 
-const FLOOR: React.CSSProperties = {
-    backgroundImage: 'radial-gradient(rgba(0,127,59,0.1) 1px, transparent 1.4px)',
-    backgroundSize: '16px 16px',
-};
-
 interface Props {
     visit: Visit;
     busy: boolean;
@@ -72,8 +67,12 @@ export const VisitResults: React.FC<Props> = ({ visit, busy, canMark, onMarkSeen
     const title = latest ? fill(t('visit.resultsTabAt'), formatTime(latest)) : t('visit.resultsTab');
 
     return (
-        <section aria-label={t('visit.resultsTab')} style={FLOOR}
-            className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/60 dark:bg-emerald-950/20 px-3.5 py-3 flex flex-col gap-2.5">
+        /* Tinch karta (2026-11-28): nuqtali fon va yashil bo'yoq olib tashlandi —
+           ko'zni normadan tashqari qiymatlar (qizil/ko'k) tortsin, quti emas.
+           Yangiligini chap chetdagi ingichka yashil chiziq aytadi. */
+        <section aria-label={t('visit.resultsTab')}
+            className="relative overflow-hidden rounded-xl border border-line bg-surface pl-4 pr-3.5 py-3 flex flex-col gap-2.5">
+            <span aria-hidden="true" className="absolute inset-y-0 left-0 w-1 bg-emerald-500/70" />
             <span className="text-[13px] font-semibold text-emerald-800 dark:text-emerald-300">
                 {title}
             </span>

@@ -1,4 +1,6 @@
 import { tr } from '../context/LanguageContext';
+import { enabledPaymentTypes, PaymentType } from '../shared/paymentTypes';
+export type { PaymentType } from '../shared/paymentTypes';
 // To'lov usullarining yagona manbasi.
 // Ilgari har bir sahifada `type === 'Cash' ? 'Naqd' : ...` zanjiri takrorlanardi — yangi usul
 // qo'shilganda ular jimgina noto'g'ri yorliq ko'rsatardi. Endi barcha ro'yxat/yorliq shu yerdan.
@@ -73,3 +75,17 @@ export function isCashDrawerMethod(method?: string | null): boolean {
 
 /** Naqd bo'lmagan, lekin pul olib kelgan usullar — hisobot ustunlari uchun */
 export const NON_CASH_INCOMING: PaymentMethod[] = ['Card', 'Click', 'Transfer', 'Insurance'];
+
+/* ─── Klinika to'lov turlari (2026-11-28, `shared/paymentTypes.ts`) ─────────
+   Kassir ko'radigan tugmalar klinika sozlamasidan; har biri asosiy toifaga
+   (`type`) tegishli. Chek va ro'yxatlarda aniq nom (`methodLabel`) ustun. */
+
+/** Klinika yoqqan to'lov turlari (sozlanmagan — standart besh tugma) */
+export function clinicPaymentTypes(clinic?: { paymentMethods?: string | null } | null): PaymentType[] {
+    return enabledPaymentTypes(clinic?.paymentMethods ?? null);
+}
+
+/** Chek/ro'yxatdagi nom: aniq tur nomi bo'lsa — u, yo'q bo'lsa toifa nomi */
+export function txMethodLabel(tx: { type?: string | null; methodLabel?: string | null }): string {
+    return (tx.methodLabel && tx.methodLabel.trim()) || getPaymentMethodLabel(tx.type);
+}

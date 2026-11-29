@@ -2,7 +2,7 @@ import React, { useRef } from 'react';
 import { formatMoney } from '../utils/format';
 import { Transaction, Clinic } from '../types';
 import { Modal, Button } from './Common';
-import { getPaymentMethodLabel } from '../utils/paymentMethods';
+import { getPaymentMethodLabel, txMethodLabel } from '../utils/paymentMethods';
 import { Printer } from 'lucide-react';
 import { esc, fmtDate, fmtDateTime, resolvePrintClinic } from '../utils/printDocument';
 
@@ -128,7 +128,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ isOpen, onClose, tra
                      </div>
                      <div className="flex justify-between mt-1 text-xs">
                         <span>{t('receiptmodal.tolov_usuli')}</span>
-                        <span>{getPaymentMethodLabel(transaction.type)}</span>
+                        <span>{txMethodLabel(transaction)}</span>
                      </div>
                   </div>
 

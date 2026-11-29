@@ -32,6 +32,7 @@ import { EncounterTemplatesTab } from '../components/EncounterTemplatesTab';
 import { PrintLayoutFields, mmField } from '../components/settings/PrintLayoutFields';
 import { LabSettingsCard } from '../components/lab/LabSettingsCard';
 import { ExpenseControlCard } from '../components/settings/ExpenseControlCard';
+import { PaymentTypesCard } from '../components/settings/PaymentTypesCard';
 import { OnlineBookingCard } from '../components/settings/OnlineBookingCard';
 import { TelegramBotCard } from '../components/settings/TelegramBotCard';
 import { permsFor } from '../utils/accessControl';
@@ -1055,6 +1056,10 @@ export const Settings: React.FC<SettingsProps> = ({
                      {userRole === UserRole.CLINIC_ADMIN && (
                         <ExpenseControlCard clinic={currentClinic} departments={deptList}
                            onSaved={() => { onClinicUpdated?.(); loadDepartments(); }} />
+                     )}
+                     {/* TO'LOV TURLARI (2026-11-28) — DentaCRM'dagi kabi ro'yxat, faqat ega */}
+                     {userRole === UserRole.CLINIC_ADMIN && (
+                        <PaymentTypesCard clinic={currentClinic} onSaved={() => onClinicUpdated?.()} />
                      )}
                      {/* KASSA SMENALARI — klinika sozlamasi. Ilgari «Ruxsatlar»
                          ichida turardi, lekin u ruxsat emas; Ruxsatlar endi

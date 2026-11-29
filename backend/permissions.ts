@@ -71,6 +71,11 @@ export const PUBLIC_PATHS: { method: string; path: string }[] = [
     { method: 'POST', path: '/api/public/leads' },
     /* Saytdan yozilish (0046): sozlama o'chiq bo'lsa 404, IP bo'yicha chegara */
     { method: 'POST', path: '/api/public/booking' },
+    /* Admin parolini tiklash (adminRecovery.ts): token yo'q — parol aynan
+       unutilgan. Marshrutning o'zi faqat klinika kompyuteridan (loopback,
+       tunnelsiz) ishlaydi, kalit shu mashinaga bog'langan. */
+    { method: 'GET', path: '/api/auth/recovery-info' },
+    { method: 'POST', path: '/api/auth/admin-recover' },
 ];
 
 export const RULES: Rule[] = [
@@ -132,6 +137,8 @@ export const RULES: Rule[] = [
     { method: 'POST', path: '/api/prescriptions/:id/send-telegram', roles: owner(D, R) },
     { method: 'POST', path: '/api/lab-orders/:id/send-telegram', roles: owner(D, L, R) },
     { method: 'PUT', path: '/api/clinics/:id/lab-auto-send', roles: owner() },
+    /* To'lov turlari ro'yxati (2026-11-28, paymentCorrection.ts) — ega */
+    { method: 'PUT', path: '/api/clinics/:id/payment-types', roles: owner() },
     /* Probirka yorlig'i va natijani tasdiqlash (2026-11-26, labSamples.ts).
        Yorliq — proba oladigan kim bo'lsa; tasdiq — ega ochib bergan xodim. */
     { method: 'POST', path: '/api/lab-orders/:id/label', roles: owner(L, R, N) },
@@ -177,6 +184,10 @@ export const RULES: Rule[] = [
     { method: 'POST', path: '/api/transactions', roles: owner(R) },
     { method: 'PUT', path: '/api/transactions/:id', roles: owner() },
     { method: 'DELETE', path: '/api/transactions/:id', roles: owner() },
+    /* Tuzatish (2026-11-28): o'z xatosini 15 daqiqa ichida kassir ham tuzatadi —
+       vaqt va kun qoidasi marshrut ichida (paymentCorrection.ts). */
+    { method: 'POST', path: '/api/transactions/:id/method', roles: owner(R) },
+    { method: 'POST', path: '/api/transactions/:id/void', roles: owner(R) },
     { method: 'POST', path: '/api/payments', roles: owner(R) },
     /* Avans to'ldirish — kassirning ishi, xuddi to'lov kabi. */
     { method: 'POST', path: '/api/payments/advance', roles: owner(R) },
@@ -553,6 +564,10 @@ export const PERM_ROUTES: PermRoute[] = [
     r('POST', '/api/installments/:id/pay', 'to\'lov qabul qilish', p => p.flag('money', 'payCreate')),
     r('PUT', '/api/transactions/:id', 'to\'lovni tahrirlash', p => p.flag('money', 'payEdit')),
     r('DELETE', '/api/transactions/:id', 'to\'lovni o\'chirish', p => p.flag('money', 'payDelete')),
+    /* Tuzatish: to'lov oladigan xodim o'z xatosini 15 daqiqa ichida tuzatadi,
+       keyin — tahrirlash/o'chirish ruxsati kerak (marshrut ichida tekshiriladi) */
+    r('POST', '/api/transactions/:id/method', 'to\'lov usulini tuzatish', p => p.flag('money', 'payCreate') || p.flag('money', 'payEdit')),
+    r('POST', '/api/transactions/:id/void', 'to\'lovni bekor qilish', p => p.flag('money', 'payCreate') || p.flag('money', 'payDelete')),
     r('DELETE', '/api/installments/:id', 'shartnomani o\'chirish', p => p.flag('money', 'payDelete')),
     r('POST', '/api/charges/:id/refund', 'pulni qaytarish', p => p.flag('money', 'refund')),
     r('PUT', '/api/charges/:id/discount', 'chegirma berish', p => p.limit('money', 'discount') > 0),
@@ -639,6 +654,7 @@ export const PERM_ROUTES: PermRoute[] = [
     r('POST', '/api/categories', 'toifa qo\'shish', p => p.can('settings', 'services', 'create')),
     r('PUT', '/api/categories/:id', 'toifani o\'zgartirish', p => p.can('settings', 'services', 'edit')),
     r('DELETE', '/api/categories/:id', 'toifani o\'chirish', p => p.can('settings', 'services', 'delete')),
+    r('PUT', '/api/clinics/:id/payment-types', "to'lov turlari", p => p.can('settings', 'clinic', 'edit')),
     r('POST', '/api/lab-tests', 'tahlil katalogi', p => p.can('settings', 'clinic', 'edit')),
     r('PUT', '/api/lab-tests/:id', 'tahlil katalogi', p => p.can('settings', 'clinic', 'edit')),
     r('DELETE', '/api/lab-tests/:id', 'tahlil katalogi', p => p.can('settings', 'clinic', 'edit')),

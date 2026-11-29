@@ -6,6 +6,7 @@ import { useLanguage, fill } from '../../context/LanguageContext';
 import { formatDobDDMMYYYY, calcAge, todayISO } from '../../utils/dateUtils';
 import { formatNumber } from '../../utils/format';
 import { maskPhone } from '../../utils/accessControl';
+import { OverflowMenu } from '../OverflowMenu';
 
 /* ─────────────────────────────────────────────────────────────────────────────
    BEMOR QATORI — kartaning tepasida, butun kenglikda, hamma tabda bir joyda
@@ -156,6 +157,7 @@ export const ProfileCard: React.FC<Props> = ({
                                     <span className={`text-[15px] font-bold tabular-nums ${hasDebt ? 'text-red-600 dark:text-red-400' : 'text-ink'}`}>
                                         {hasDebt ? formatNumber(due) : '0'}
                                     </span>
+                                    {' '}<span className="text-[11px] font-medium text-muted">{t('pcard.som')}</span>
                                     {(patient.balance || 0) > 0 && (
                                         <span className="ml-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 tabular-nums">
                                             {fill(t('card.advance'), formatNumber(patient.balance || 0))}
@@ -185,25 +187,22 @@ export const ProfileCard: React.FC<Props> = ({
                             aria-label={t('patients.details.editProfile')} title={t('patients.details.editProfile')}>
                             <Edit className="w-4 h-4" />
                         </button>
-                        <button type="button" onClick={onMessage} className={iconBtn}
-                            aria-label={t('patients.details.sendMessage')} title={t('patients.details.sendMessage')}>
-                            <Send className="w-4 h-4" />
-                        </button>
-                        <button type="button" onClick={onAssignDoctor} className={iconBtn}
-                            aria-label={patient.doctorId ? t('patients.details.changeDoctor') : t('patients.details.assignDoctor')}
-                            title={patient.doctorId ? t('patients.details.changeDoctor') : t('patients.details.assignDoctor')}>
-                            <UserPlus className="w-4 h-4" />
-                        </button>
                         <button type="button" onClick={onPrintCard} className={iconBtn}
                             aria-label={t('patientdetails.karta_vipiska')} title={t('patientdetails.karta_vipiska')}>
                             <Printer className="w-4 h-4" />
                         </button>
-                        {onComplaint && (
-                            <button type="button" onClick={onComplaint} className={iconBtn}
-                                aria-label={t('cmp.write')} title={t('cmp.write')}>
-                                <MessageSquareWarning className="w-4 h-4" />
-                            </button>
-                        )}
+                        {/* Kam ishlatiladiganlari — matn bilan, «⋯» da (2026-11-28).
+                            Ilgari beshta nomsiz belgi edi: qog'oz samolyot (xabar),
+                            «odam+» (shifokor — «bemor qo'shish» deb o'qilardi) va
+                            shikoyat belgisini registrator taxmin qilardi. */}
+                        <OverflowMenu size="md" label={t('pcard.more')} buttonClassName={iconBtn} items={[
+                            { key: 'msg', label: t('patients.details.sendMessage'), icon: Send, onSelect: onMessage },
+                            {
+                                key: 'doctor', icon: UserPlus, onSelect: onAssignDoctor,
+                                label: patient.doctorId ? t('patients.details.changeDoctor') : t('patients.details.assignDoctor'),
+                            },
+                            ...(onComplaint ? [{ key: 'complaint', label: t('cmp.write'), icon: MessageSquareWarning, onSelect: onComplaint }] : []),
+                        ]} />
                     </div>
                 </div>
             </div>

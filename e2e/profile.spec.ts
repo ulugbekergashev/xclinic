@@ -252,7 +252,7 @@ test.describe("Bemor kartasi — qabul varag'i", () => {
 
         await expect(bar(page).getByText("to'liq to'langan")).toBeVisible({ timeout: 15_000 });
         await expect(bar(page).getByText(/to'lanmagan/)).toHaveCount(0);
-        await expect(header(page).getByRole('button', { name: /^Qarz 0$/ })).toBeVisible({ timeout: 15_000 });
+        await expect(header(page).getByRole('button', { name: /^Qarz 0 so'm$/ })).toBeVisible({ timeout: 15_000 });
         await expect(header(page).getByRole('button', { name: /^To'lov qabul qilish$/ })).toHaveCount(0);
         await stillSamePage(page);
     });

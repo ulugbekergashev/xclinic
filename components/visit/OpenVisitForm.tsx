@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useMemo, useState } from 'react';
-import { Activity, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { Department, Doctor, Patient, Service } from '../../types';
 import { api } from '../../services/api';
 import { useLanguage, fill } from '../../context/LanguageContext';
@@ -135,13 +135,10 @@ export const OpenVisitForm: React.FC<Props> = ({
 
     const label = 'block text-xs font-medium text-muted mb-1.5';
     return (
-        <section aria-labelledby="visit-title" className="min-w-0 bg-surface border border-line rounded-[20px]">
+        <section aria-labelledby="visit-title" className="min-w-0 bg-surface border border-line rounded-2xl">
             <div className="flex items-center gap-4 px-5 py-4 border-b border-line">
-                <span aria-hidden="true" className="shrink-0 w-10 h-10 grid place-items-center rounded-xl bg-primary-50 dark:bg-primary-900/30 text-primary-700 dark:text-primary-300">
-                    <Activity className="w-5 h-5" />
-                </span>
                 <div className="min-w-0">
-                    <h2 id="visit-title" className="text-lg font-bold text-ink">{t('pcard.todayVisit')}</h2>
+                    <h2 id="visit-title" className="text-[17px] font-semibold text-ink">{t('pcard.todayVisit')}</h2>
                     <p className="text-sm text-muted">{t('pcard.noVisitToday')}</p>
                 </div>
             </div>

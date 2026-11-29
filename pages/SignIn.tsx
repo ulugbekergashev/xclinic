@@ -2,12 +2,13 @@ import React, { useState } from 'react';
 import { Logo } from '../components/Logo';
 import { Button, Input, Card } from '../components/Common';
 import { UserRole } from '../types';
-import { AlertCircle, Lock, User, Eye, EyeOff } from 'lucide-react';
+import { AlertCircle, Check, Lock, User, Eye, EyeOff } from 'lucide-react';
 import { api } from '../services/api';
 import * as auth from '../services/authStore';
 import { IS_DEMO_BUILD, DEMO_USERNAME, DEMO_PASSWORD } from '../services/demoBuild';
 import { useLanguage } from '../context/LanguageContext';
 import { BUILD_STAMP } from '../utils/buildInfo';
+import { AdminRecovery } from '../components/AdminRecovery';
 
 interface SignInProps {
   onLogin: (role: UserRole, name: string, clinicId?: string, doctorId?: string,
@@ -28,6 +29,9 @@ export const SignIn: React.FC<SignInProps> = ({ onLogin }) => {
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  /* Admin parolini tiklash oynasi (AdminRecovery) va undan keyingi xabar */
+  const [recovering, setRecovering] = useState(false);
+  const [notice, setNotice] = useState('');
 
   /* Demo sessiyasini ochish. Alohida funksiya, chunki ikki joydan
      chaqiriladi: forma orqali (login+parol yozilganda) va demo build'dagi
@@ -151,8 +155,26 @@ export const SignIn: React.FC<SignInProps> = ({ onLogin }) => {
         <Card className="p-8 border-t-4 border-t-primary-600">
           {/* Demo nusxada login/parol maydonlari CHIZILMAYDI: ular
               ishlamaydi (server yo'q) va faqat chalkashtiradi. */}
-          {!IS_DEMO_BUILD && (
+          {!IS_DEMO_BUILD && recovering && (
+            <AdminRecovery
+              onBack={() => setRecovering(false)}
+              onDone={(admin) => {
+                setRecovering(false);
+                setError('');
+                setPassword('');
+                if (admin) setUsername(admin);
+                setNotice(t('auth.recover.done'));
+              }}
+            />
+          )}
+          {!IS_DEMO_BUILD && !recovering && (
           <form onSubmit={handleSubmit} className="space-y-6">
+            {notice && !error && (
+              <div role="status" className="p-4 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-lg flex items-center gap-3 text-emerald-700 dark:text-emerald-300 text-sm">
+                <Check className="w-5 h-5 flex-shrink-0" />
+                {notice}
+              </div>
+            )}
             {error && (
               <div className="p-4 bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-800 rounded-lg flex items-center gap-3 text-red-600 dark:text-red-400 text-sm animate-fade-in">
                 <AlertCircle className="w-5 h-5 flex-shrink-0" />
@@ -216,6 +238,15 @@ export const SignIn: React.FC<SignInProps> = ({ onLogin }) => {
             >
               {isLoading ? t('auth.checking') : t('auth.signIn')}
             </Button>
+            <div className="text-center -mt-2">
+              <button
+                type="button"
+                onClick={() => { setError(''); setNotice(''); setRecovering(true); }}
+                className="text-sm text-primary-600 hover:underline"
+              >
+                {t('auth.forgot')}
+              </button>
+            </div>
           </form>
           )}
 

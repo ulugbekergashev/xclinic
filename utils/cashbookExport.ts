@@ -200,7 +200,7 @@ export function exportCashBookDay(
         doctorCols.forEach(col => {
             cells.push(col.id === row.doctorId && row.isMoneyIn ? row.amount : null);
         });
-        cells.push(getPaymentMethodLabel(row.method));
+        cells.push((row.methodLabel || getPaymentMethodLabel(row.method)));
         cells.push(row.service || '');
         cells.push(row.isMoneyIn ? row.amount : 0);
         matrix.push(cells);
@@ -379,7 +379,7 @@ export function exportCashBookMonth(
                 row.patientName,
                 row.doctorName,
                 row.service,
-                getPaymentMethodLabel(row.method),
+                (row.methodLabel || getPaymentMethodLabel(row.method)),
                 row.amount,
                 row.isMoneyIn ? 'Ha' : tr('cashbookexport.yoq_avansdan'),
                 row.receivedByName || '',

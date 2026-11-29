@@ -18,6 +18,7 @@ import {
     EXPENSE_CATEGORY_LABELS, CASH_MOVEMENT_LABELS, VisitCharge, PendingPatient, Department, Service, UserRole,
 } from '../types';
 import { ReceiptModal } from '../components/ReceiptModal';
+import { PaymentFixModal, canFixPayment } from '../components/finance/PaymentFixModal';
 import {
     buildCashBookDay,
     buildCashBookMonth,
@@ -1003,6 +1004,15 @@ export const CashBook: React.FC<CashBookProps> = ({
     /* Chekni tuzatish va o'chirish — faqat egada (server ham shunday,
        `permissions.ts`). Ilgari tugmalar registratorga ham ko'rinardi. */
     const canEditPayments = perms.flag('money', 'payEdit') || perms.flag('money', 'payDelete');
+    /* To'lovni tuzatish: o'z xatosi 15 daqiqa ichida — to'lov oladigan har kim;
+       keyin — ruxsat yoki ega (server ham shunday, paymentCorrection.ts) */
+    const fixRights = {
+        owner: userRole === 'CLINIC_ADMIN',
+        canEdit: canEditPayments,
+        canTake: perms.flag('money', 'payCreate'),
+        me: currentUserName,
+    };
+    const [fixingTx, setFixingTx] = useState<Transaction | null>(null);
 
     /* TO'LOV NAVBATI — faqat bugun. Uch manba, bitta ro'yxat:
 
@@ -1437,7 +1447,7 @@ export const CashBook: React.FC<CashBookProps> = ({
                                             </p>
                                             <p className="text-[11px] text-faint truncate">
                                                 {/* «Belgilanmagan» kassirga hech narsa demaydi — shifokor yo'q bo'lsa yozilmaydi */}
-                                                {[row.doctorName !== t('reception.unassigned') ? row.doctorName : '', row.service, getPaymentMethodLabel(row.method),
+                                                {[row.doctorName !== t('reception.unassigned') ? row.doctorName : '', row.service, (row.methodLabel || getPaymentMethodLabel(row.method)),
                                                     row.receivedByName ? `${t('cashbook.qabul_qildi')}: ${row.receivedByName}` : '']
                                                     .filter(Boolean).join(' · ')}
                                             </p>
@@ -1455,13 +1465,22 @@ export const CashBook: React.FC<CashBookProps> = ({
                                             >
                                                 <Printer className="w-4 h-4" />
                                             </button>
-                                            {/* Xizmat qatorlariga bog'langan chekni tuzatib yoki
-                                                o'chirib bo'lmaydi: qatorning to'lov holati chekdan
-                                                ajralib qolardi. Server bunday urinishni 409 bilan
-                                                rad etadi, shuning uchun tugmani bosiladigan qilib
-                                                qo'yish — foydalanuvchini xatoga yetaklash. To'g'ri
-                                                yo'l yonidagi «Qaytarish» tugmasi. */}
-                                            {onUpdateTransaction && canEditPayments && (
+                                            {/* «Tuzatish» (2026-11-28) — xizmatga bog'langan chek:
+                                                usul yoki bekor qilish (PaymentFixModal). Ilgari bu
+                                                yerda doim o'chiq qalam va axlat qutisi turardi va
+                                                egasi ham xato to'lovni tuzata olmasdi. */}
+                                            {(() => {
+                                                const tx = transactions.find(x => x.id === row.id);
+                                                if (!tx?.linkedToCharges || !canFixPayment(tx, fixRights)) return null;
+                                                return (
+                                                    <button type="button" onClick={() => setFixingTx(tx)}
+                                                        className="h-8 px-2.5 rounded-lg text-[13px] font-semibold text-primary-700 dark:text-primary-300 hover:bg-primary-50 dark:hover:bg-primary-900/30">
+                                                        {t('fix.button')}
+                                                    </button>
+                                                );
+                                            })()}
+                                            {/* Bog'lanmagan chek (avans, eski yozuvlar) — eski qalam/axlat */}
+                                            {onUpdateTransaction && canEditPayments && !transactions.find(t => t.id === row.id)?.linkedToCharges && (
                                                 <button
                                                     onClick={() => {
                                                         const tx = transactions.find(t => t.id === row.id);
@@ -1489,7 +1508,7 @@ export const CashBook: React.FC<CashBookProps> = ({
                                                     <Undo2 className="w-4 h-4" />
                                                 </button>
                                             )}
-                                            {onDeleteTransaction && canEditPayments && (
+                                            {onDeleteTransaction && canEditPayments && !transactions.find(t => t.id === row.id)?.linkedToCharges && (
                                                 <button
                                                     onClick={() => setDeletingRow(row)}
                                                     disabled={transactions.find(t => t.id === row.id)?.linkedToCharges}
@@ -1910,6 +1929,7 @@ export const CashBook: React.FC<CashBookProps> = ({
                 clinic={currentClinic}
                 addToast={addToast}
                 onDone={() => onChargesChanged?.()}
+                discountLimit={perms.limit('money', 'discount')}
                 onPayDebt={p => { setIsAdvanceOpen(false); setAdvancePatient(null); openChargePayment(`${p.lastName} ${p.firstName}`.trim(), p.id); }}
             />
 
@@ -2221,6 +2241,15 @@ export const CashBook: React.FC<CashBookProps> = ({
                     </div>
                 </div>
             </Modal>
+
+            {/* ── To'lovni tuzatish ── */}
+            <PaymentFixModal
+                clinic={currentClinic}
+                tx={fixingTx}
+                onClose={() => setFixingTx(null)}
+                onChanged={() => { onChargesChanged?.(); loadHereNow(); }}
+                onRepay={(name, patientId) => openChargePayment(name, patientId)}
+            />
 
             {/* ── Chek ── */}
             <ReceiptModal

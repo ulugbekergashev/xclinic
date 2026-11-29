@@ -722,7 +722,7 @@ export const VisitPanel: React.FC<Props> = ({
             catch { return false; }
         })());
 
-    const textCls = 'w-full px-3 py-2.5 rounded-xl border border-line bg-canvas text-ink text-sm leading-relaxed resize-y focus:ring-2 focus:ring-primary-500 focus:border-primary-500 disabled:text-muted';
+    const textCls = 'w-full px-3 py-2.5 rounded-xl border border-line bg-surface text-ink text-sm leading-relaxed resize-y focus:ring-2 focus:ring-primary-500 focus:border-primary-500 disabled:text-muted';
     const secCls = 'px-5 py-4 border-t border-line first:border-t-0 flex flex-col gap-2.5';
     const secHead = (label: string, right?: React.ReactNode, id?: string) => (
         <div className="flex flex-wrap items-center gap-2">
@@ -730,7 +730,10 @@ export const VisitPanel: React.FC<Props> = ({
             {right && <div className="ml-auto flex flex-wrap items-center gap-2">{right}</div>}
         </div>
     );
-    const smallBtn = 'inline-flex items-center gap-1.5 h-8 px-3 rounded-xl border border-primary-200 dark:border-primary-800 text-[13px] font-semibold text-primary-700 dark:text-primary-300 bg-primary-50/40 dark:bg-primary-900/10 hover:bg-primary-50 dark:hover:bg-primary-900/30 disabled:opacity-50';
+    /* Tayinlov tugmalari — bir xil, tinch (2026-11-28): beshta rangli tugma
+       «Yakunlash» bilan bahslashardi. Rang faqat belgida. */
+    const smallBtn = 'inline-flex items-center gap-1.5 h-8 px-3 rounded-xl border border-line text-[13px] font-semibold text-ink bg-surface hover:border-primary-400 hover:bg-primary-50/50 dark:hover:bg-primary-900/20 disabled:opacity-50';
+    const linkBtn = 'inline-flex items-center h-8 px-1 text-[13px] font-semibold text-primary-700 dark:text-primary-300 hover:underline underline-offset-2 disabled:opacity-50';
 
     const printSummary = () => {
         const ok = printVisitSummary(visit, patient, {
@@ -828,7 +831,7 @@ export const VisitPanel: React.FC<Props> = ({
                                         {fitTemplates.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}
                                     </select>
                                 )}
-                                <button type="button" onClick={fillFromTemplate} className={smallBtn}>
+                                <button type="button" onClick={fillFromTemplate} className={linkBtn}>
                                     {t('visit.fillFromTemplate')}
                                 </button>
                             </>
@@ -914,7 +917,7 @@ export const VisitPanel: React.FC<Props> = ({
                 <div className={secCls}>
                     {secHead(t('visit.ordersLabel'), !isDone && orderKinds.map(k => (
                         <button key={k.id} type="button" onClick={() => setPanel(k.id)} className={smallBtn}>
-                            <Plus className="w-3.5 h-3.5" aria-hidden="true" /> {k.label}
+                            <Plus className="w-3.5 h-3.5 text-primary-600 dark:text-primary-400" aria-hidden="true" /> {k.label}
                         </button>
                     )))}
 
@@ -1030,7 +1033,10 @@ export const VisitPanel: React.FC<Props> = ({
                 )}
             </div>
 
-            <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] lg:bottom-0 z-10 px-5 py-4 border-t border-line bg-surface rounded-b-2xl flex flex-col gap-3">
+            {/* PASTKI PANEL — bitta qator (2026-11-28): chapda «Qayta ko'rik», o'ngda
+                «Yakunlash». Ilgari ikki qavat edi (~130px) va 768 ekranda shikoyat
+                va tashxis maydonini yopardi. */}
+            <div className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] lg:bottom-0 z-10 px-5 py-3 border-t border-line bg-surface rounded-b-2xl flex flex-col gap-2.5">
                 {/* YAKUNLANGACH — bemor qo'liga qog'oz va keyingi qabul */}
                 {closedToday && (
                     <div className="flex flex-wrap gap-2">
@@ -1046,11 +1052,14 @@ export const VisitPanel: React.FC<Props> = ({
                         )}
                     </div>
                 )}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 {/* QAYTA KO'RIK — ixtiyoriy, yopishdan oldin ham, keyin ham */}
+                <div className="min-w-0 flex-1">
                 <FollowUpPicker visit={visit}
                     canEdit={(userRole === UserRole.DOCTOR || userRole === UserRole.CLINIC_ADMIN) && visit.status !== 'Cancelled'}
                     onChanged={async () => { await reload(); onVisitChanged(visitId); }}
                     onError={msg => addToast('error', msg)} />
+                </div>
                 <VisitActions
                     visit={visit}
                     busy={busy}
@@ -1061,6 +1070,7 @@ export const VisitPanel: React.FC<Props> = ({
                     onShowToday={!isToday ? onShowToday : undefined}
                     onNewVisit={startNewVisit}
                 />
+                </div>
             </div>
 
             {/* Tayinlov tanlovi — bosilgan tugmaning o'zi, tab qatorisiz */}
@@ -1104,16 +1114,17 @@ const PreviousVisit: React.FC<{
     const labs = (visit.labOrders || []).filter(o => o.status !== 'Cancelled');
     const ready = labs.some(o => o.status === 'Completed');
     return (
-        <div className="rounded-xl border border-line bg-canvas/60">
+        /* Oddiy qator, qutisiz (2026-11-28): varaq ichida «quti ichida quti» edi */
+        <div>
             <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open}
-                className="w-full flex flex-wrap items-center gap-x-2 gap-y-1 px-3.5 py-2.5 text-left text-sm">
+                className="w-full flex flex-wrap items-center gap-x-2 gap-y-1 py-1 text-left text-sm rounded-lg hover:text-ink">
                 <b className="text-ink">{t('visit.prevVisit')}</b>
                 <span className="text-muted">{formatDate(visit.date)}{dx ? ` · ${dx}` : ''}{visit.doctorName ? ` · ${visit.doctorName}` : ''}</span>
                 {ready && <span className="px-1.5 py-0.5 rounded text-[11px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">{t('visit.prevLabReady')}</span>}
                 <span className="ml-auto text-[13px] font-semibold text-primary-700 dark:text-primary-300">{open ? t('visit.prevHide') : t('visit.prevShow')}</span>
             </button>
             {open && (
-                <div className="px-3.5 pb-3 grid gap-3 sm:grid-cols-2 text-sm">
+                <div className="pt-2 pb-1 grid gap-3 sm:grid-cols-2 text-sm">
                     <div className="flex flex-col gap-1.5">
                         <SheetLabel>{t('visit.conclusionLabel')}</SheetLabel>
                         <p className="text-ink whitespace-pre-wrap">{visit.treatmentPlan || '—'}</p>

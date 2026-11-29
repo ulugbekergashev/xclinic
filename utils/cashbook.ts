@@ -78,6 +78,8 @@ export interface CashBookRow {
     patientId?: string;
     service: string;
     method: PaymentMethod;
+    /** Aniq to'lov turi nomi («Humo terminal»), bo'lmasa — yo'q */
+    methodLabel?: string | null;
     amount: number;
     doctorId: string;
     doctorName: string;
@@ -234,6 +236,7 @@ function toRow(tx: Transaction, doctors: Doctor[]): CashBookRow {
         patientId: tx.patientId,
         service: tx.service || '',
         method,
+        methodLabel: tx.methodLabel || null,
         amount: tx.amount || 0,
         doctorId: isAdvance ? ADVANCE_COLUMN_ID : (doctor?.id ?? UNASSIGNED_DOCTOR_ID),
         doctorName: isAdvance ? tr('ui.avans') : (doctor ? doctorLabel(doctor) : (tx.doctorName?.trim() || tr('reception.unassigned'))),

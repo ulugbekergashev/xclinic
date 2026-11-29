@@ -15,6 +15,14 @@ import type express from 'express';
 import { tashkentDateStr } from './tashkentTime';
 import { emitEvent } from './events';
 import { som, splitProportionally } from './money';
+import { PAYMENT_BASES, MAX_LABEL } from '../shared/paymentTypes';
+
+const PAYMENT_METHOD_KEYS: string[] = [...PAYMENT_BASES, 'Balance'];
+/** Tur nomi — bir qator, 40 belgigacha; bo'sh bo'lsa null */
+export const cleanMethodLabel = (v: unknown): string | null => {
+    const s = String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_LABEL);
+    return s || null;
+};
 
 type Deps = {
     prisma: any;
@@ -24,6 +32,11 @@ type Deps = {
 
 // Sana Toshkent bo'yicha: UTC ishlatilsa tunda kechagi kun yozilardi
 const nowDate = () => tashkentDateStr();
+/** Kirgan xodimning id si — `POST /api/transactions` dagi bilan bir xil qoida */
+export const serverActorId = (req: any): string | null => {
+    const a = req?.user;
+    return a?.clinicId ? (a?.id || a?.receptionistId || null) : null;
+};
 
 /* Pul — BUTUN so'm, `money.ts` dagi yagona qoida bo'yicha. Ilgari bu yerda
    o'zining `Math.round(n*100)/100` i turardi va loyihada yana besh joyda
@@ -311,7 +324,9 @@ export interface ChargePaymentInput {
     /** Qaysi qatorga qancha. Berilmasa — eng eski qatordan navbat bilan. */
     perCharge?: Record<string, number> | null;
     /** Bitta to'lovni bir necha usulga bo'lish (naqd + karta). */
-    payments?: { method: string; amount: number }[] | null;
+    payments?: { method: string; amount: number; label?: string | null }[] | null;
+    /** Bitta usulning aniq nomi («Humo terminal») — chekda */
+    methodLabel?: string | null;
     receivedById?: string | null;
     receivedByName?: string | null;
     doctorId?: string | null;
@@ -389,11 +404,14 @@ export async function applyChargePayment(tx: any, clinicId: string, input: Charg
     /* ─── To'lov usullari ────────────────────────────────────────────────
        `payments: [{ method, amount }]` berilsa — har usulga alohida chek.
        Berilmasa — bitta chek, bitta usul (eski xatti-harakat). */
-    let methodSplit: { method: string; amount: number }[];
+    /* `label` — klinika sozlagan to'lov turining nomi («Humo terminal»), chekda
+       turadi; hisob `method` (asosiy toifa) bo'yicha (0053, shared/paymentTypes.ts) */
+    let methodSplit: { method: string; amount: number; label: string | null }[];
     if (Array.isArray(payments) && payments.length > 0) {
         methodSplit = payments.map((p: any) => ({
             method: String(p.method || 'Cash'),
             amount: round(Number(p.amount) || 0),
+            label: cleanMethodLabel(p.label),
         })).filter((p) => p.amount > 0);
         const sum = round(methodSplit.reduce((s, p) => s + p.amount, 0));
         if (methodSplit.length === 0) throw new HttpError(400, "To'lov usuli ko'rsatilmagan");
@@ -401,9 +419,13 @@ export async function applyChargePayment(tx: any, clinicId: string, input: Charg
             throw new HttpError(400, `Usullar yig'indisi (${sum}) umumiy summaga (${received}) teng emas`);
         }
     } else {
-        methodSplit = [{ method: String(method || 'Cash'), amount: received }];
+        methodSplit = [{ method: String(method || 'Cash'), amount: received, label: cleanMethodLabel(input.methodLabel) }];
     }
 
+    /* Faqat ma'lum toifalar: kassa kitobi va solishtiruv noma'lum usulni sanamasdi */
+    if (methodSplit.some((m) => !PAYMENT_METHOD_KEYS.includes(m.method))) {
+        throw new HttpError(400, "To'lov usuli noto'g'ri");
+    }
     const first = charges[0];
     const paidAt = new Date();
 
@@ -470,6 +492,7 @@ export async function applyChargePayment(tx: any, clinicId: string, input: Charg
                 date: nowDate(),
                 amount: ms.amount,
                 type: ms.method,
+                methodLabel: ms.method === 'Balance' ? null : ms.label,
                 service: serviceLabel,
                 status: 'Paid',
                 doctorId: doctorId || inferredDoctorId || null,
@@ -899,7 +922,7 @@ export function registerBillingRoutes(app: express.Express, deps: Deps) {
      */
     route('post', '/api/payments', async (req, res, clinicId) => {
         const { chargeIds, amount, method, receivedById, receivedByName,
-                doctorId, doctorName, perCharge, payments } = req.body;
+                doctorId, doctorName, perCharge, payments, methodLabel } = req.body;
         if (!Array.isArray(chargeIds) || chargeIds.length === 0) {
             return res.status(400).json({ error: 'Kamida bitta qator tanlanishi kerak' });
         }
@@ -934,8 +957,10 @@ export function registerBillingRoutes(app: express.Express, deps: Deps) {
 
         const outcome = await prisma.$transaction(
             (tx: any) => applyChargePayment(tx, clinicId, {
-                chargeIds, amount, method, perCharge, payments,
-                receivedById, receivedByName, doctorId, doctorName,
+                chargeIds, amount, method, methodLabel, perCharge, payments,
+                /* «Kim oldi» — SERVER hal qiladi (2026-11-28): to'lovni tuzatishda
+                   «o'z cheki» shu bo'yicha tekshiriladi, mijozdan kelgani ishonchsiz */
+                receivedById: serverActorId(req) ?? receivedById ?? null, receivedByName, doctorId, doctorName,
                 expectFingerprint: beforeFp,
             }),
             /* Tranzaksiya CHEGARASI. `timeout` — Prisma o'z taymeri;
