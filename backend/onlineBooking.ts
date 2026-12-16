@@ -85,7 +85,90 @@ export function freeSlots(input: {
 /** So'rov o'zi yaratgan karta belgisi — rad etilsa faqat shunday karta o'chadi */
 const NEW_CARD_TAG = '[yangi karta]';
 
-const cleanName = (v: unknown) => String(v ?? '').replace(/[\u0000-\u001F\u007F<>\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+/** Onlayn so'rov manbalari: sayt (/book) va Telegram bot (bazada yo'q odam) */
+const ONLINE_SOURCES = ['site', 'bot'];
+
+export type BookingRequestInput = {
+    clinic: { id: string; startHour?: number | null; endHour?: number | null };
+    doctor: { id: string; firstName: string; lastName: string; departmentId?: string | null; workDays?: string | null; startHour?: number | null; endHour?: number | null };
+    name: string;
+    phone: string;          // normalizeUzPhone natijasi
+    date: string;
+    time: string;
+    source: 'site' | 'bot';
+    /** Bot: yangi/topilgan kartaga chat ulanadi — tasdiq xabari shu yerga boradi */
+    telegramChatId?: string;
+};
+
+/**
+ * Onlayn so'rov (holati 'Requested'): bo'sh vaqtni tekshiradi, bemorni
+ * telefon bo'yicha topadi yoki qisqa karta ochadi, kunlik va bitta
+ * telefonga chegarani ushlaydi. Sayt ham, bot ham SHU funksiyadan
+ * o'tadi — qoidalar bir joyda.
+ */
+export async function createBookingRequest(prisma: any, input: BookingRequestInput):
+    Promise<{ error: 'taken' | 'tooManyOpen' | 'dayLimit' } | { appt: any; createdPatient: boolean }> {
+    const { clinic, doctor, name, phone, date, time, source } = input;
+    const today = todayTash();
+    /* Holatdan qat'i nazar: «avtomatik tasdiq» yoqilganda ham chegara ishlaydi */
+    const createdToday = await prisma.appointment.count({
+        where: { clinicId: clinic.id, source: { in: ONLINE_SOURCES }, notes: { contains: `[sayt:${today}]` } },
+    });
+    if (createdToday >= LIMITS.perClinicDay) return { error: 'dayLimit' };
+
+    return prisma.$transaction(async (tx: any) => {
+        const taken = await tx.appointment.findMany({
+            where: { doctorId: doctor.id, date, status: { notIn: ['Cancelled'] } }, select: { time: true, duration: true },
+        });
+        if (!freeSlots({ doctor, clinic, date, taken }).includes(time)) return { error: 'taken' as const };
+
+        /* Bemor: telefon bo'yicha; bo'lmasa qisqa karta (registrator
+           to'ldiradi). Javob ikkala holatda ham BIR XIL — begona odam
+           kim bemor ekanini bilib olmasin. */
+        let patient = await tx.patient.findFirst({ where: { clinicId: clinic.id, phone } });
+        let createdPatient = false;
+        if (!patient) {
+            const [first, ...rest] = name.split(' ');
+            patient = await tx.patient.create({
+                data: {
+                    firstName: first, lastName: rest.join(' ') || '', phone, clinicId: clinic.id,
+                    dob: '', gender: '', medicalHistory: '', status: 'Active', lastVisit: 'Never',
+                    ...(input.telegramChatId ? { telegramChatId: input.telegramChatId } : {}),
+                },
+            });
+            createdPatient = true;
+        } else if (input.telegramChatId && !patient.telegramChatId) {
+            patient = await tx.patient.update({ where: { id: patient.id }, data: { telegramChatId: input.telegramChatId } });
+        }
+        /* Bitta telefon — oldindagi onlayn yozilishlar (tasdiqlangan ham) */
+        const open = await tx.appointment.count({
+            where: { patientId: patient.id, source: { in: ONLINE_SOURCES }, status: { in: ['Requested', 'Confirmed'] }, date: { gte: today } },
+        });
+        if (open >= LIMITS.openPerPhone) return { error: 'tooManyOpen' as const };
+
+        const label = source === 'bot' ? 'Telegram botdan yozildi' : 'Saytdan yozildi';
+        const appt = await tx.appointment.create({
+            data: {
+                patientId: patient.id,
+                patientName: `${patient.firstName} ${patient.lastName}`.trim(),
+                doctorId: doctor.id,
+                doctorName: `Dr. ${doctor.firstName} ${doctor.lastName}`,
+                clinicId: clinic.id,
+                departmentId: doctor.departmentId || null,
+                date, time, duration: SLOT_MIN,
+                status: 'Requested', source, type: 'Konsultatsiya',
+                notes: `${label} [sayt:${today}]${createdPatient ? ` ${NEW_CARD_TAG}` : ` · yozgan ism: ${name}`}`,
+            },
+        });
+        return { appt, createdPatient };
+    });
+}
+
+/** Onlayn yozilish oynasi: bugundan nechta kun oldinga (bot ham shuni ishlatadi) */
+export const BOOKING_DAYS_AHEAD = DAYS_AHEAD;
+export { todayTash as bookingToday, addDays as bookingAddDays };
+
+export const cleanName = (v: unknown) => String(v ?? '').replace(/[\u0000-\u001F\u007F<>\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60);
 
 type Deps = {
     prisma: any;
@@ -230,56 +313,10 @@ export function registerOnlineBookingRoutes(app: any, deps: Deps) {
             const doctor = await prisma.doctor.findFirst({ where: { id: String(b.doctorId || ''), clinicId: clinic.id, status: 'Active' } });
             if (!doctor) return res.status(404).json({ error: 'Shifokor topilmadi' });
 
-            /* Holatdan qat'i nazar: «avtomatik tasdiq» yoqilganda ham chegara ishlaydi */
-            const createdToday = await prisma.appointment.count({
-                where: { clinicId: clinic.id, source: 'site', notes: { contains: `[sayt:${today}]` } },
-            });
-            if (createdToday >= LIMITS.perClinicDay) return res.status(429).json({ error: "Bugun so'rovlar ko'p. Iltimos, klinikaga qo'ng'iroq qiling." });
-
-            const result = await prisma.$transaction(async (tx: any) => {
-                const taken = await tx.appointment.findMany({
-                    where: { doctorId: doctor.id, date, status: { notIn: ['Cancelled'] } }, select: { time: true, duration: true },
-                });
-                if (!freeSlots({ doctor, clinic, date, taken }).includes(time)) return { error: 'taken' as const };
-
-                /* Bemor: telefon bo'yicha; bo'lmasa qisqa karta (registrator
-                   to'ldiradi). Javob ikkala holatda ham BIR XIL — begona odam
-                   kim bemor ekanini bilib olmasin. */
-                let patient = await tx.patient.findFirst({ where: { clinicId: clinic.id, phone } });
-                let createdPatient = false;
-                if (!patient) {
-                    const [first, ...rest] = name.split(' ');
-                    patient = await tx.patient.create({
-                        data: {
-                            firstName: first, lastName: rest.join(' ') || '', phone, clinicId: clinic.id,
-                            dob: '', gender: '', medicalHistory: '', status: 'Active', lastVisit: 'Never',
-                        },
-                    });
-                    createdPatient = true;
-                }
-                /* Bitta telefon — oldindagi saytdan yozilishlar (tasdiqlangan ham) */
-                const open = await tx.appointment.count({
-                    where: { patientId: patient.id, source: 'site', status: { in: ['Requested', 'Confirmed'] }, date: { gte: today } },
-                });
-                if (open >= LIMITS.openPerPhone) return { error: 'tooManyOpen' as const };
-
-                const appt = await tx.appointment.create({
-                    data: {
-                        patientId: patient.id,
-                        patientName: `${patient.firstName} ${patient.lastName}`.trim(),
-                        doctorId: doctor.id,
-                        doctorName: `Dr. ${doctor.firstName} ${doctor.lastName}`,
-                        clinicId: clinic.id,
-                        departmentId: (doctor as any).departmentId || null,
-                        date, time, duration: SLOT_MIN,
-                        status: 'Requested', source: 'site', type: 'Konsultatsiya',
-                        notes: `Saytdan yozildi [sayt:${today}]${createdPatient ? ` ${NEW_CARD_TAG}` : ` · yozgan ism: ${name}`}`,
-                    },
-                });
-                return { appt, createdPatient };
-            });
+            const result = await createBookingRequest(prisma, { clinic, doctor, name, phone, date, time, source: 'site' });
             if ('error' in result) {
                 if (result.error === 'taken') return res.status(409).json({ error: "Bu vaqt band bo'lib qoldi. Boshqa vaqt tanlang." });
+                if (result.error === 'dayLimit') return res.status(429).json({ error: "Bugun so'rovlar ko'p. Iltimos, klinikaga qo'ng'iroq qiling." });
                 return res.status(429).json({ error: "Sizda tasdiq kutayotgan so'rov bor. Klinika siz bilan bog'lanadi." });
             }
             emitEvent(clinic.id, 'data.changed', { resource: 'appointments' });

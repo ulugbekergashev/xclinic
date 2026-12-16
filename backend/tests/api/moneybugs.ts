@@ -269,6 +269,14 @@ async function main() {
         ok('holatni o\'zgartirish to\'siqsiz o\'tdi', inProgress.status === 200,
             `status: ${inProgress.status}`);
 
+        /* QORALAMA to'lovsiz saqlanadi (2026-11-29): diagnost bemor apparat
+           ostidaligida yozadi — matn yo'qolmasin. Natijani BERISH esa yopiq. */
+        const draftRes = await api('PUT', `/studies/${studyId}`, { findings: 'Qoralama tavsif' });
+        ok("to'lovsiz qoralama saqlandi", draftRes.status === 200, `status: ${draftRes.status}`);
+        const afterDraft = await studyRow();
+        ok('qoralama yozildi, holat tayyor emas', afterDraft?.findings === 'Qoralama tavsif' && afterDraft?.status !== 'Completed',
+            JSON.stringify({ f: afterDraft?.findings, s: afterDraft?.status }));
+
         // Endi to'laymiz
         const chargeRow = ((await api('GET', `/charges?patientId=${patientId}`)).data || [])
             .find((c: any) => c.source === 'Study' && c.sourceId === studyId);
@@ -292,6 +300,10 @@ async function main() {
             ok('to\'lovdan keyin xulosa yozildi', allowed.status === 200,
                 `status: ${allowed.status}`);
             ok('xulosa saqlandi', (await studyRow())?.conclusion === 'Patologiya aniqlanmadi');
+
+            /* Tayyor xulosa — tibbiy hujjat, o'chirilmaydi (2026-11-29) */
+            const delDone = await api('DELETE', `/studies/${studyId}`);
+            ok("tayyor xulosa o'chirilmadi (409)", delDone.status === 409, `status: ${delDone.status}`);
         }
     }
 

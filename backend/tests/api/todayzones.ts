@@ -92,10 +92,14 @@ async function main() {
         const base = n(lab0);
 
         const p = await mkPatient(`Zona${stamp}`);
-        const order = async () => (await call('POST', '/lab-orders', {
+        /* Birinchisi QABULDAN: «shifokor ko'rmagan» faqat qabuldagi yo'llanmada
+           sanaladi — «Ko'rdim» qabul varag'idan qo'yiladi (2026-11-29) */
+        const visit = (await call('POST', '/visits', { patientId: p.id, status: 'Waiting' }, admin)).data;
+        const order = async (visitId?: string) => (await call('POST', '/lab-orders', {
             patientId: p.id, patientName: `Zona${stamp} Sinov`, doctorName: 'Sinov', testIds: [tests[0].id],
+            ...(visitId ? { visitId } : {}),
         }, admin)).data;
-        const o1 = await order();
+        const o1 = await order(visit?.id);
         ok('yo\'llanma yozildi', !!o1?.id);
         let lab = (await zones()).lab;
         ok('laboratoriya zonasi bor', !!lab);
@@ -126,7 +130,7 @@ async function main() {
            pulni emas, sanoqni tekshiradi). */
         const sheet = (await call('GET', `/lab-orders/${o1.id}/results`, undefined, admin)).data;
         const results = (sheet?.items || []).flatMap((it: any) =>
-            (it.parameters || []).slice(0, 1).map((prm: any) => ({ orderItemId: it.id, parameterId: prm.parameterId, value: '5' })));
+            (it.parameters || []).map((prm: any) => ({ orderItemId: it.id, parameterId: prm.parameterId, value: '5' })));
         if (results.length === 0) {
             console.log('  – tahlilda ko\'rsatkich yo\'q, «tayyor» bosqichi o\'tkazib yuborildi');
         } else {

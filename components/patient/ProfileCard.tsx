@@ -105,7 +105,7 @@ export const ProfileCard: React.FC<Props> = ({
             {/* Chap chetdagi ingichka rang — karta «kim» ekanini ko'zga ajratadi */}
             <span aria-hidden="true" className="absolute inset-y-0 left-0 w-1 bg-primary-600" />
 
-            <div className="pl-5 pr-4 sm:pl-6 sm:pr-5 py-4 flex flex-wrap items-center gap-x-5 gap-y-3">
+            <div className="pl-5 pr-4 sm:pl-6 sm:pr-5 py-4 flex flex-wrap items-center gap-x-4 sm:gap-x-5 gap-y-3">
                 {/* ── Kim ─────────────────────────────────────────────────── */}
                 <button type="button" onClick={() => photoInputRef.current?.click()}
                     aria-label={t('card.menuPhoto')} title={t('card.menuPhoto')}
@@ -142,10 +142,11 @@ export const ProfileCard: React.FC<Props> = ({
                 </div>
 
                 {/* ── Amallar ─────────────────────────────────────────────── */}
-                <div className="flex flex-wrap items-center gap-2 ml-auto">
+                {/* Telefonda: qarz bloki butun qatorda, ostida «Qabulga yozish» + belgilar */}
+                <div className="w-full sm:w-auto flex flex-wrap items-center gap-2 sm:ml-auto">
                     {showMoney && (
                         /* Qarz va to'lov — bitta blok: summa va uni olish tugmasi yonma-yon */
-                        <div className={`flex h-11 rounded-xl border overflow-hidden ${hasDebt
+                        <div className={`w-full sm:w-auto flex h-11 rounded-xl border overflow-hidden ${hasDebt
                             ? 'border-red-200 dark:border-red-900/60'
                             : 'border-line'}`}>
                             <button type="button" onClick={onOpenPayments} title={t('card.secPayments')}
@@ -167,19 +168,19 @@ export const ProfileCard: React.FC<Props> = ({
                             </button>
                             {hasDebt && onTakePayment ? (
                                 <button type="button" onClick={onTakePayment}
-                                    className="inline-flex items-center gap-2 px-3.5 border-l border-red-200 dark:border-red-900/60 text-sm font-semibold text-primary-700 dark:text-primary-300 hover:bg-primary-50 dark:hover:bg-primary-900/30 whitespace-nowrap">
+                                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3.5 border-l border-red-200 dark:border-red-900/60 text-sm font-semibold text-primary-700 dark:text-primary-300 hover:bg-primary-50 dark:hover:bg-primary-900/30 whitespace-nowrap">
                                     <Wallet className="w-4 h-4" aria-hidden="true" /> {t('card.takePayment')}
                                 </button>
                             ) : onAddPayment && (
                                 <button type="button" onClick={onAddPayment}
-                                    className="inline-flex items-center gap-2 px-3.5 border-l border-line text-sm font-semibold text-primary-700 dark:text-primary-300 hover:bg-primary-50 dark:hover:bg-primary-900/30 whitespace-nowrap">
+                                    className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-3.5 border-l border-line text-sm font-semibold text-primary-700 dark:text-primary-300 hover:bg-primary-50 dark:hover:bg-primary-900/30 whitespace-nowrap">
                                     <Plus className="w-4 h-4" aria-hidden="true" /> {t('card.addPayment')}
                                 </button>
                             )}
                         </div>
                     )}
                     <button type="button" onClick={onSchedule}
-                        className="inline-flex items-center justify-center gap-2 h-11 px-4 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-sm font-semibold shadow-sm whitespace-nowrap">
+                        className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 h-11 px-4 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-sm font-semibold shadow-sm whitespace-nowrap">
                         <Calendar className="w-4 h-4" aria-hidden="true" /> {t('pcard.schedule')}
                     </button>
                     <div className="flex rounded-xl border border-line overflow-hidden divide-x divide-line">
@@ -207,8 +208,11 @@ export const ProfileCard: React.FC<Props> = ({
                 </div>
             </div>
 
-            {/* ── Belgilar tasmasi: xavfsizlik birinchi, keyin vaqt ─────── */}
-            <div className="pl-5 pr-4 sm:pl-6 sm:pr-5 py-2.5 border-t border-line-soft bg-elevated/50 flex flex-wrap items-center gap-2">
+            {/* ── Belgilar tasmasi: xavfsizlik birinchi, keyin vaqt ───────
+                 Telefonda BITTA qator, yonga suriladi: ilgari to'rtta belgi
+                 to'rt qator bo'lib, vkladkalarni ekran pastiga itarardi.
+                 Allergiya birinchi turadi — u doim ko'rinadi. */}
+            <div className="pl-5 pr-4 sm:pl-6 sm:pr-5 py-2.5 border-t border-line-soft bg-elevated/50 flex flex-nowrap sm:flex-wrap overflow-x-auto [scrollbar-width:none] items-center gap-2 [&>*]:shrink-0 sm:[&>*]:shrink">
                 {allergies.length > 0 && (
                     <span className={`${chip} bg-red-100 text-red-800 ring-1 ring-inset ring-red-200 dark:bg-red-900/40 dark:text-red-300 dark:ring-red-900/60`}>
                         <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
@@ -225,7 +229,7 @@ export const ProfileCard: React.FC<Props> = ({
                         title={chronic.map(c => `${c.code} — ${c.name}`).join('\n')}>
                         <HeartPulse className="w-3.5 h-3.5 shrink-0 text-rose-500" aria-hidden="true" />
                         <span className="text-muted">{t('anamnesis.conditions')}:</span>
-                        <span className="min-w-0 truncate max-w-[18rem]">{chronicLabel}</span>
+                        <span className="min-w-0 truncate max-w-[12rem] sm:max-w-[18rem]">{chronicLabel}</span>
                     </span>
                 )}
                 {admitted && (
@@ -239,7 +243,7 @@ export const ProfileCard: React.FC<Props> = ({
                         {t('card.nextVisit')}: {nextLabel}
                     </span>
                 )}
-                <span className="ml-auto inline-flex items-center gap-1.5 text-[13px] text-muted tabular-nums whitespace-nowrap">
+                <span className="sm:ml-auto inline-flex items-center gap-1.5 text-[13px] text-muted tabular-nums whitespace-nowrap">
                     <History className="w-3.5 h-3.5" aria-hidden="true" />
                     {t('pcard.lastVisit')}: {lastVisit ? formatDobDDMMYYYY(lastVisit) : t('pcard.noVisits')}
                 </span>

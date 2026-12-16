@@ -17,6 +17,7 @@ import { Card, Button, Input } from '../components/Common';
 import { Logo } from '../components/Logo';
 import { AlertCircle, Copy, Check, KeyRound, Building2, ArrowRight } from 'lucide-react';
 import { API_BASE_URL } from '../services/api';
+import { copyText } from '../utils/copyText';
 
 import { useLanguage } from '../context/LanguageContext';
 interface Props {
@@ -39,19 +40,9 @@ export const FirstRunSetup: React.FC<Props> = ({ machineId, activateOnly = false
     const [copied, setCopied] = useState(false);
 
     const copyId = async () => {
-        try {
-            await navigator.clipboard.writeText(machineId);
-        } catch {
-            /* Xavfsiz bo'lmagan kontekstda clipboard ishlamaydi —
-               eski usul bilan nusxa olamiz, aks holda xaridor uzun
-               kodni qo'lda ko'chirishga majbur bo'lardi. */
-            const ta = document.createElement('textarea');
-            ta.value = machineId;
-            document.body.appendChild(ta);
-            ta.select();
-            try { document.execCommand('copy'); } catch { /* qo'lda ko'chiradi */ }
-            document.body.removeChild(ta);
-        }
+        /* ✓ faqat haqiqatan nusxa olinganda — ilgari har doim ko'rsatilardi
+           va klinika buferdagi eski narsani ID deb yubordi. */
+        if (!(await copyText(machineId))) return;
         setCopied(true);
         setTimeout(() => setCopied(false), 2000);
     };
@@ -123,7 +114,7 @@ export const FirstRunSetup: React.FC<Props> = ({ machineId, activateOnly = false
                                 {t('firstrunsetup.aktivatsiya_kaliti_shu_kompyuter')}
                             </p>
                             <div className="flex items-center gap-2">
-                                <code className="flex-1 px-3 py-2 rounded-lg bg-elevated font-mono text-sm text-ink break-all">
+                                <code className="flex-1 px-3 py-2 rounded-lg bg-elevated font-mono text-sm text-ink break-all select-all">
                                     {machineId}
                                 </code>
                                 <button

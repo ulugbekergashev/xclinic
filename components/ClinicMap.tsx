@@ -13,6 +13,7 @@ import {
     shortName, spreadPositions, visitLabel, visitName, waitedMinutes,
 } from '../utils/flow';
 import { workProgress } from '../utils/visitWork';
+import { useMedia } from '../hooks/useMedia';
 
 /* ─────────────────────────────────────────────────────────────────────────────
    «BUGUN KLINIKADA» — klinikaning jonli xaritasi: yo'l → kutish zali →
@@ -111,20 +112,6 @@ function useNow(ms: number): Date {
     return now;
 }
 
-function useMedia(query: string): boolean {
-    const get = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(query).matches;
-    const [match, setMatch] = useState(get);
-    useEffect(() => {
-        if (typeof window.matchMedia !== 'function') return;
-        const mq = window.matchMedia(query);
-        const on = () => setMatch(mq.matches);
-        on();
-        mq.addEventListener?.('change', on);
-        return () => mq.removeEventListener?.('change', on);
-    }, [query]);
-    return match;
-}
-
 const readOpen = (): boolean => {
     try { return localStorage.getItem(OPEN_KEY) !== '0'; } catch { return true; }
 };
@@ -178,6 +165,8 @@ export const ClinicMap: React.FC<ClinicMapProps> = ({
     const { t } = useLanguage();
     const now = useNow(30000);
     const wide = useMedia('(min-width: 1024px)');
+    /* Telefonda qaysi shifokor kartasi ochiq (yo'q bo'lsa — sukut) */
+    const [laneOpen, setLaneOpen] = useState<Record<string, boolean>>({});
     const xl = useMedia('(min-width: 1280px)');
     const xxl = useMedia('(min-width: 1536px)');
     const today = formatDateToISO(now);
@@ -844,18 +833,56 @@ export const ClinicMap: React.FC<ClinicMapProps> = ({
         </div>
     );
 
+    /* TELEFONDA — HAR SHIFOKOR BITTA QATOR (2026-12-16). Ilgari har biri
+       ~400px karta edi (doira, tugmalar, kutayotganlar) va besh shifokor
+       bilan «Bugun» 5,5 ekranga cho'zilardi. Endi yig'iq qator: kim
+       kabinetda, nechta kutmoqda, eng uzoq kutgan necha daqiqa. Bosilsa —
+       avvalgi to'liq karta shu yerda ochiladi. Ikki va undan kam shifokor
+       bo'lsa — kartalar sukut bo'yicha ochiq. */
+    const laneIsOpen = (key: string) => laneOpen[key] ?? flow.lanes.length <= 2;
+    const laneRow = (lane: FlowLane) => {
+        const longest = lane.queue.reduce((m, v) => Math.max(m, waitedMinutes(v, nowMs)), 0);
+        const isOpen = laneIsOpen(lane.key);
+        return (
+            <button type="button" aria-expanded={isOpen}
+                onClick={() => setLaneOpen(s => ({ ...s, [lane.key]: !isOpen }))}
+                className="w-full flex items-center gap-3 px-3.5 py-3 text-left">
+                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: lane.color }} />
+                <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-extrabold text-ink">{laneLabel(lane)}</span>
+                    <span className="block truncate text-[12px] font-semibold">
+                        <span className={lane.chair ? 'text-primary-700 dark:text-primary-300' : 'text-faint'}>
+                            {lane.chair ? visitName(lane.chair) : t('flow.chairFree')}
+                        </span>
+                        <span className="text-faint"> · </span>
+                        <span className={waitTone(longest)}>
+                            {lane.queue.length ? fill(t('flow.queueCount'), lane.queue.length) : t('flow.queueEmpty')}
+                        </span>
+                    </span>
+                </span>
+                {etaChip(lane)}
+                <ChevronDown aria-hidden="true" className={`w-4 h-4 shrink-0 text-faint transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+            </button>
+        );
+    };
     const mapMobile = (
-        <div className="mt-4 space-y-3">
-            {flow.lanes.map(lane => (
+        <div className="mt-4 space-y-2.5">
+            {flow.lanes.map(lane => !laneIsOpen(lane.key) ? (
+                <div key={lane.key} className="rounded-2xl border border-line overflow-hidden">{laneRow(lane)}</div>
+            ) : (
                 <div key={lane.key} className="rounded-3xl border border-line overflow-hidden">
-                    <div className="flex items-center justify-between gap-2 px-3.5 pt-3">
+                    <button type="button" aria-expanded onClick={() => setLaneOpen(s => ({ ...s, [lane.key]: false }))}
+                        className="w-full flex items-center justify-between gap-2 px-3.5 pt-3 text-left">
                         <span className="flex items-center gap-2 min-w-0">
                             <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: lane.color }} />
                             <span className="truncate text-sm font-extrabold text-ink">{laneLabel(lane)}</span>
                             {lane.doctor?.specialty && <span className="truncate text-xs text-faint">{lane.doctor.specialty}</span>}
                         </span>
-                        {etaChip(lane)}
-                    </div>
+                        <span className="shrink-0 flex items-center gap-2">
+                            {etaChip(lane)}
+                            <ChevronDown aria-hidden="true" className="w-4 h-4 text-faint rotate-180" />
+                        </span>
+                    </button>
                     <div className="p-3">{cabinetShell(lane, true)}</div>
                     <div className="px-3.5 pb-3 pt-2 bg-amber-50/70 dark:bg-amber-950/20 border-t border-amber-100 dark:border-amber-900/40" style={FLOOR_WARM}>
                         <div className="mb-1">{benchLabel(lane, false)}</div>

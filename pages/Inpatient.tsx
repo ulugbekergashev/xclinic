@@ -4,7 +4,7 @@ import { formatDate, formatFullName, formatNumber } from '../utils/format';
 import {
     BedDouble, Plus, X, AlertCircle, LogOut, Stethoscope,
     Pill, CalendarDays, Search, Check, Printer, ArrowRightLeft,
-    Activity, Wallet, Loader2, ClipboardList, Ban,
+    Activity, Wallet, Loader2, ClipboardList, Ban, Trash2,
 } from 'lucide-react';
 import { confirmAction } from '../services/confirm';
 import { Ward, Bed, Admission, Patient, Department, InventoryItem } from '../types';
@@ -85,6 +85,15 @@ export const Inpatient: React.FC<Props> = ({
 }) => {
     const { t } = useLanguage();
     const [wards, setWards] = useState<Ward[]>([]);
+    /* «Palata · koyka» — palata nomi yozuvda kelmasa, ro'yxatdan topiladi.
+       Ilgari `bed.ward?.name` yo'q bo'lganda sarlavhada «undefined / 1-koyka»
+       chiqardi (bemor oynasi, Yotganlar, ko'chirish oynasi — 2026-11-29). */
+    /* Obxodlar: server yangisini birinchi beradi, demo esa eskisini — tartibga
+       tayanmaymiz (ilgari «oxirgi yozuv» eng eskisini ko'rsatardi) */
+    const roundsDesc = (a: Admission) => [...(a.rounds || [])].sort((x, y) => String(y.date || '').localeCompare(String(x.date || '')));
+    const bedText = (bed?: { label?: string; wardId?: string; ward?: { name?: string } | null } | null) => bed
+        ? [bed.ward?.name || wards.find(w => w.id === bed.wardId)?.name, bed.label].filter(Boolean).join(' · ')
+        : '';
     const [admissions, setAdmissions] = useState<Admission[]>([]);
     const [tab, setTab] = useState<'beds' | 'active' | 'archive'>('beds');
     const [search, setSearch] = useState('');
@@ -161,6 +170,19 @@ export const Inpatient: React.FC<Props> = ({
        shunda qolgan rollarda hech narsa o'zgarmaydi. */
     /* «Xodimlar → Ruxsatlar → Statsionar»: yotqizish, ko'chirish, chiqarish */
     const canManageStay = permsFor(userRole, currentClinic).can('inpatient', 'admissions', 'edit');
+    /* SERVER QOIDASI BILAN BIR XIL (2026-11-29). Ilgari bu tugmalar ko'rinardi,
+       bosilganda esa server 403 qaytarardi (backend/permissions.ts):
+         · dori tayinlash va to'xtatish — faqat shifokor (hamshirada 403 edi);
+         · obxod yozish — «Statsionar → parvarish» ruxsati (registratorda 403 edi);
+         · «Koyka tayyor» — hamshira va registrator (shifokorda 403 edi);
+         · koyka kunlarini hisobga yozish — registrator (shifokorda jim 403 edi). */
+    const isOwner = userRole === 'CLINIC_ADMIN';
+    const canPrescribe = isOwner || userRole === 'DOCTOR';
+    const canWriteRound = isOwner || permsFor(userRole, currentClinic).flag('inpatient', 'care');
+    const canBedReady = isOwner || userRole === 'NURSE' || userRole === 'RECEPTIONIST';
+    const canChargeBedDays = isOwner || userRole === 'RECEPTIONIST';
+    /* Server bilan bir xil: koyka qo'shgan odam ortiqchasini o'chira oladi */
+    const canDeleteBed = isOwner || userRole === 'RECEPTIONIST';
 
     // Bitta bemorning kunlik dori varag'i
     const [mar, setMar] = useState<any>(null);
@@ -178,6 +200,12 @@ export const Inpatient: React.FC<Props> = ({
 
     // Harorat varag'i
     const [vitals, setVitals] = useState<any[]>([]);
+    /* Allergiya — karta tepasida qizil satr: dori tayinlayotgan shifokor uni
+       ko'rib tursin (ilgari bu oynada allergiya umuman ko'rinmasdi) */
+    const [allergies, setAllergies] = useState<any[]>([]);
+    /* Hamshira o'lchovi — obxoddan alohida: harorat kuniga bir necha marta
+       o'lchanadi, obxod esa shifokorning kunlik yozuvi (2026-11-29) */
+    const [vForm, setVForm] = useState({ temp: '', pulse: '', bp: '' });
 
     // Ko'chirish
     const [transferFor, setTransferFor] = useState<Admission | null>(null);
@@ -201,17 +229,19 @@ export const Inpatient: React.FC<Props> = ({
        ochish uni faqat aniqlashtiradi. Dastur kunlab o'chirilgan bo'lsa ham
        raqam to'g'ri chiqadi. */
     const loadDetailExtras = useCallback(async (adm: Admission) => {
-        setMar(null); setVitals([]); setBedDays(null); setTransferHistory([]); setBilling(null);
+        setMar(null); setVitals([]); setAllergies([]); setBedDays(null); setTransferHistory([]); setBilling(null);
+        setVForm({ temp: '', pulse: '', bp: '' });
         const date = todayISO();
         setMarDate(date);
         const [marRes, vitRes, bedRes, trRes] = await Promise.all([
             api.admissions.mar(adm.id, date).catch(() => null),
             api.inpatient.vitals(adm.patientId, { admissionId: adm.id }).catch(() => []),
-            adm.status === 'Active'
+            adm.status === 'Active' && canChargeBedDays
                 ? api.admissions.chargeBedDays(adm.id).catch(() => null)
                 : Promise.resolve(null),
             api.admissions.transfers(adm.id).catch(() => []),
         ]);
+        api.clinical.allergies(adm.patientId).then(a => setAllergies(Array.isArray(a) ? a : [])).catch(() => setAllergies([]));
         setMar(marRes);
         setVitals(vitRes || []);
         setBedDays(bedRes);
@@ -310,7 +340,7 @@ export const Inpatient: React.FC<Props> = ({
                 }
             }
         } catch (e: any) {
-            setError(e?.message || 'Belgilanmadi');
+            setError(e?.message || t('inp.markFailed'));
         } finally { setMarBusy(''); }
     };
 
@@ -325,7 +355,7 @@ export const Inpatient: React.FC<Props> = ({
             setSkipFor(null); setSkipReason('');
             await reloadMar();
         } catch (e: any) {
-            setError(e?.message || 'Belgilanmadi');
+            setError(e?.message || t('inp.markFailed'));
         } finally { setMarBusy(''); }
     };
 
@@ -349,7 +379,7 @@ export const Inpatient: React.FC<Props> = ({
             setDetail(d => (d ? fresh.find(x => x.id === d.id) || null : null));
             if (detail) setTransferHistory(await api.admissions.transfers(detail.id).catch(() => []));
         } catch (e: any) {
-            setError(e?.message || "Ko'chirilmadi");
+            setError(e?.message || t('inp.moveFailed'));
         } finally { setSaving(false); }
     };
 
@@ -401,7 +431,7 @@ export const Inpatient: React.FC<Props> = ({
             await api.inpatient.bedReady(bedId);
             await reload();
         } catch (e: any) {
-            setError(e?.message || "Bo'shatilmadi");
+            setError(e?.message || t('inp.releaseFailed'));
         } finally { setSaving(false); }
     };
 
@@ -470,7 +500,29 @@ export const Inpatient: React.FC<Props> = ({
             setAdmissions(fresh);
             setDetail(fresh.find(x => x.id === detail.id) || null);
             setRoundForm({ notes: '', plan: '', temperature: '', bp: '', pulse: '' });
+            // Obxoddagi harorat/puls grafikka ham tushadi — grafik yangilansin
+            setVitals(await api.inpatient.vitals(detail.patientId, { admissionId: detail.id }).catch(() => vitals));
         } catch (e: any) { setError(e.message || t('ui.saqlanmadi')); }
+        finally { setSaving(false); }
+    };
+
+    const saveVitals = async () => {
+        if (!detail) return;
+        const num = (x: string) => { const n = Number(String(x).replace(',', '.').trim()); return isFinite(n) && n > 0 ? n : null; };
+        const [sys, dia] = String(vForm.bp || '').split('/').map(x => num(x));
+        const measurements = [
+            num(vForm.temp) != null ? { kind: 'Temp', value: num(vForm.temp)!, unit: '°C' } : null,
+            num(vForm.pulse) != null ? { kind: 'Pulse', value: num(vForm.pulse)! } : null,
+            sys != null ? { kind: 'BpSys', value: sys } : null,
+            dia != null ? { kind: 'BpDia', value: dia } : null,
+        ].filter(Boolean) as { kind: string; value: number; unit?: string }[];
+        if (measurements.length === 0) return;
+        setSaving(true); setError('');
+        try {
+            await api.inpatient.addVitals({ patientId: detail.patientId, admissionId: detail.id, measurements });
+            setVitals(await api.inpatient.vitals(detail.patientId, { admissionId: detail.id }));
+            setVForm({ temp: '', pulse: '', bp: '' });
+        } catch (e: any) { setError(e?.message || t('ui.saqlanmadi')); }
         finally { setSaving(false); }
     };
 
@@ -555,6 +607,21 @@ export const Inpatient: React.FC<Props> = ({
         finally { setSaving(false); }
     };
 
+    /* Ortiqcha koykani o'chirish (2026-12-13, klinika: «koykalarni o'chirib
+       bo'lmayapti»). Server tarixi bor koykani 409 bilan rad etadi —
+       xabar oynaning o'zida chiqadi. */
+    const removeBed = async (bed: Bed) => {
+        if (!await confirmAction({
+            title: t('inp.deleteBedTitle'), body: `${bed.label}`, confirmLabel: t('inp.deleteBed'), danger: true,
+        })) return;
+        setSaving(true); setError('');
+        try {
+            await api.inpatient.deleteBed(bed.id);
+            await reload();
+        } catch (e: any) { setError(e?.message || t('inp.notSaved')); }
+        finally { setSaving(false); }
+    };
+
     /* Tayinlovni to'xtatish. `MedicationOrder.status` sxemada bor edi,
        lekin yaratilgandan keyin unga hech qachon tegilmasdi: bekor
        qilingan dori kunlik varaqda chiqib turaverardi. */
@@ -591,18 +658,34 @@ export const Inpatient: React.FC<Props> = ({
     };
 
     const inputCls = 'w-full px-3 py-2 border border-line rounded-lg bg-surface text-ink text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500';
+    const vInputCls = inputCls.replace('w-full ', 'h-9 ');
 
     return (
         <div className="space-y-5">
-            {/* Sarlavha va statistika */}
-            <div className="flex flex-wrap items-center gap-3">
-                <div className="flex items-center gap-2 mr-auto">
-                    <BedDouble className="w-6 h-6 text-primary-600 dark:text-primary-400" />
-                    <h2 className="text-xl font-bold text-ink">{t('inp.title')}</h2>
+            {/* SARLAVHA + TABLAR — BITTA QATOR (2026-11-29). Ilgari: katta ikonkali
+                sarlavha, alohida qatorda tablar, o'ngda pushti «+ Palata». Sahifa nomi
+                menyuda turibdi — sarlavha faqat ekran o'quvchi uchun. «Palata» —
+                kam ishlatiladigan sozlash, shuning uchun ikkinchi darajali tugma. */}
+            <h1 className="sr-only">{t('inp.title')}</h1>
+            <div className="flex flex-wrap items-end gap-2 border-b border-line">
+                <div role="tablist" aria-label={t('inp.title')} className="flex gap-1 mr-auto">
+                    {([
+                        // Xarita: palatalar va hamshira posti (dori varag'i shu yerda)
+                        ['beds', t('wardmap.tabMap')],
+                        ['active', `${t('wardmap.tabActive')} (${active.length})`],
+                        ['archive', t('patients.filter.archived')],
+                    ] as const).map(([k, label]) => (
+                        <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k as any)}
+                            className={`h-10 px-4 text-sm font-medium border-b-2 -mb-px transition-colors ${tab === k
+                                ? 'border-primary-600 text-ink'
+                                : 'border-transparent text-muted hover:text-ink'}`}>
+                            {label}
+                        </button>
+                    ))}
                 </div>
                 {canManageStay && (
                     <button onClick={() => setShowWard(true)}
-                        className="flex items-center gap-2 px-4 py-2 bg-primary-600 text-white rounded-lg text-sm font-medium hover:bg-primary-700">
+                        className="mb-1.5 inline-flex items-center gap-1.5 h-9 px-3 border border-line rounded-lg bg-surface text-sm font-medium text-ink hover:bg-elevated">
                         <Plus className="w-4 h-4" /> {t('inpatient.palata')}
                     </button>
                 )}
@@ -615,23 +698,6 @@ export const Inpatient: React.FC<Props> = ({
                     <button onClick={() => setError('')} className="ml-auto text-red-400 hover:text-red-600"><X className="w-4 h-4" /></button>
                 </div>
             )}
-
-            {/* Bo'limlar */}
-            <div className="flex gap-1 border-b border-line">
-                {([
-                    // Xarita: palatalar va hamshira posti (dori varag'i shu yerda)
-                    ['beds', t('wardmap.tabMap')],
-                    ['active', `${t('wardmap.tabActive')} (${active.length})`],
-                    ['archive', t('patients.filter.archived')],
-                ] as const).map(([k, label]) => (
-                    <button key={k} onClick={() => setTab(k as any)}
-                        className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${tab === k
-                            ? 'border-primary-600 text-primary-600 dark:text-primary-400'
-                            : 'border-transparent text-muted hover:text-muted'}`}>
-                        {label}
-                    </button>
-                ))}
-            </div>
 
             {/* Palatalar xaritasi */}
             {tab === 'beds' && (
@@ -652,7 +718,7 @@ export const Inpatient: React.FC<Props> = ({
                         busyOrder={marBusy}
                         onOpenAdmission={openDetail}
                         onAdmit={(bed, ward) => setAdmitBed({ bed, ward })}
-                        onBedReady={markBedReady}
+                        onBedReady={canBedReady ? markBedReady : undefined}
                         onEditWard={openWardEdit}
                         onAddBed={addBed}
                         onGive={o => giveMed(o.id, o.dosage)}
@@ -670,7 +736,7 @@ export const Inpatient: React.FC<Props> = ({
                             {/* DORI SHU YERDAN TAYINLANADI. Ilgari ro'yxatda faqat
                                 «Berildi» bor edi, bo'sh holat esa foydalanuvchini
                                 boshqa ekranga yuborardi. */}
-                            {canGiveMeds && (
+                            {canPrescribe && (
                                 <button onClick={() => setAssignOpen(true)}
                                     className="ml-auto shrink-0 inline-flex items-center gap-1.5 h-9 px-3 text-xs font-extrabold bg-primary-600 text-white rounded-lg hover:bg-primary-700">
                                     <Plus className="w-3.5 h-3.5" /> {t('inp.assignMed')}
@@ -702,12 +768,12 @@ export const Inpatient: React.FC<Props> = ({
                                             <div className="min-w-0 flex-1">
                                                 <h3 className="font-semibold text-ink">{a.patientName}</h3>
                                                 <p className="text-sm text-muted mt-0.5">
-                                                    {a.bed ? `${a.bed.ward?.name} / ${a.bed.label}` : t('inpatient.koyka_biriktirilmagan')}
+                                                    {a.bed ? bedText(a.bed) : t('inpatient.koyka_biriktirilmagan')}
                                                     {a.doctorName ? ` · ${a.doctorName}` : ''}
                                                 </p>
                                                 {a.diagnosis && <p className="text-xs text-muted mt-1">{a.diagnosis}</p>}
                                                 <p className="text-xs text-faint mt-1">
-                                                    {fmtDate(a.admittedAt)} — {a.dischargedAt ? fmtDate(a.dischargedAt) : 'hozirgacha'} · {days} {t('ui.kun')}
+                                                    {fmtDate(a.admittedAt)} — {a.dischargedAt ? fmtDate(a.dischargedAt) : t('inp.untilNow')} · {days} {t('ui.kun')}
                                                 </p>
                                             </div>
                                             <div className="text-right shrink-0">
@@ -788,15 +854,23 @@ export const Inpatient: React.FC<Props> = ({
 
             {/* ── Bemor kartasi (obxod + dorilar) ───────────────────────────── */}
             {detail && (
-                <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={() => setDetail(null)}>
-                    <div className="bg-surface rounded-xl w-full max-w-3xl max-h-[92vh] flex flex-col" onClick={e => e.stopPropagation()}>
+                <div className="fixed inset-0 bg-black/50 z-50 flex items-stretch sm:items-center justify-center p-0 sm:p-4" onClick={() => setDetail(null)}>
+                    <div className="bg-surface sm:rounded-xl w-full max-w-3xl h-[100dvh] sm:h-auto sm:max-h-[92vh] flex flex-col" onClick={e => e.stopPropagation()}>
                         <div className="p-5 border-b border-line flex items-center gap-3">
                             <div className="min-w-0">
                                 <h3 className="font-semibold text-ink truncate">{detail.patientName}</h3>
                                 <p className="text-xs text-muted">
-                                    {detail.bed ? `${detail.bed.ward?.name} / ${detail.bed.label}` : '—'} · {fmtDate(detail.admittedAt)} {t('lab.from')}
+                                    {detail.bed ? bedText(detail.bed) : '—'} · {fmtDate(detail.admittedAt)} {t('lab.from')}
                                     {' · '}{daysIn(detail.admittedAt, detail.dischargedAt)} {t('ui.kun')}
                                 </p>
+                                {(detail as any).diagnosis || (detail as any).admissionDiagnosis ? (
+                                    <p className="text-xs text-ink mt-0.5 truncate">{(detail as any).admissionDiagnosis || (detail as any).diagnosis}</p>
+                                ) : null}
+                                {allergies.length > 0 && (
+                                    <p className="mt-0.5 text-xs font-semibold text-red-700 dark:text-red-400 truncate">
+                                        {fill(t('flow.allergyNote'), allergies.map((a: any) => a?.substance).filter(Boolean).join(', '))}
+                                    </p>
+                                )}
                             </div>
                             <div className="ml-auto flex items-center gap-2">
                                 {detail.status === 'Active' && canTransfer && (
@@ -819,43 +893,24 @@ export const Inpatient: React.FC<Props> = ({
                                         currentClinic || undefined,
                                     )}
                                         className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-line rounded-lg hover:bg-elevated">
-                                        <Printer className="w-3.5 h-3.5" /> Epikriz
+                                        <Printer className="w-3.5 h-3.5" /> {t('inp.epicrisis')}
                                     </button>
                                 )}
                                 <button onClick={() => setDetail(null)} className="text-faint hover:text-muted"><X className="w-5 h-5" /></button>
                             </div>
                         </div>
 
-                        <div className="p-5 overflow-y-auto space-y-6">
-                            {/* ── Koyka haqi ─────────────────────────────────
-                                Ilgari `dailyRate` bor edi, lekin hisoblaydigan
-                                kod yo'q: bemor sakkiz kun yotib chiqar, hisobda
-                                nol turardi (B44). Karta ochilganda hisob quvib
-                                yetadi va takroriy qator yaratmaydi. */}
-                            {/* ── Yotish hisobi ──────────────────────────────
-                                Statsionar to'lovi tartibi yo'q edi: depozit,
-                                oraliq hisob, chiqarishda yakuniy hisob — hech
-                                narsa. Depozit alohida sxema emas: u avans
-                                (`Patient.balance`), qaror В7. */}
-                            {billing && (
-                                <AdmissionBill
-                                    admission={detail}
-                                    billing={billing}
-                                    bedDays={bedDays}
-                                    clinic={currentClinic}
-                                    canAdd={BILL_WRITERS.includes(userRole || '')}
-                                    canRemove={BILL_REMOVERS.includes(userRole || '')}
-                                    onChanged={async () => {
-                                        /* Javob kelguncha boshqa bemor kartasi ochilgan
-                                           bo'lishi mumkin — begona hisob unga yozilmasin.
-                                           Xato yutilmaydi: blok o'zi aytadi. */
-                                        const id = detail.id;
-                                        const fresh = await api.admissions.billing(id);
-                                        if (detailIdRef.current === id) setBilling(fresh);
-                                    }}
-                                />
+                        {/* KLINIK TARTIB (2026-11-29): ogohlantirish → bugungi dorilar →
+                            o'lchovlar → obxod → tayinlovlar → epikriz → hisob. Ilgari hisob
+                            birinchi turardi, dori varag'i esa grafikdan keyin. Xato ham shu
+                            yerda — ilgari u oyna orqasidagi sahifada chiqib, ko'rinmasdi. */}
+                        <div className="p-5 overflow-y-auto flex-1 flex flex-col gap-6">
+                            {error && (
+                                <div role="alert" className="order-first flex items-start gap-2 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
+                                    <AlertCircle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+                                    <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
+                                </div>
                             )}
-
                             {/* ── Bugungi obxod ─────────────────────────────
                                 Kunlik obxod majburiy emas edi va "bugun yozuv
                                 yo'q" degan ogohlantirish ham yo'q edi: bemor
@@ -863,7 +918,7 @@ export const Inpatient: React.FC<Props> = ({
                                 (GAP-ANALYSIS, 3-sahna, 6-band). Taqiq emas —
                                 eslatma: yozuvni majburlab bo'lmaydi, lekin
                                 uning yo'qligi ko'rinib turishi kerak. */}
-                            {detail.status === 'Active' && !(detail.rounds || []).some(r => r.date === todayISO()) && (
+                            {detail.status === 'Active' && !(detail.rounds || []).some(r => String(r.date || '').slice(0, 10) === todayISO()) && (
                                 <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">
                                     <CalendarDays className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                                     <div>
@@ -872,23 +927,15 @@ export const Inpatient: React.FC<Props> = ({
                                         </p>
                                         <p className="text-xs text-amber-800 dark:text-amber-300 mt-0.5">
                                             {(() => {
-                                                const last = (detail.rounds || [])[0];
+                                                const last = roundsDesc(detail)[0];
                                                 if (!last) return t('inpatient.yotgandan_beri_birorta_obxod');
                                                 const days = Math.max(0, Math.round((Date.now() - new Date(last.date).getTime()) / 864e5));
-                                                return fill(t('inpatient.oxirgi_yozuv_xx'), last.date, days > 0 ? fill(t('inpatient.x_kun_oldin'), days) : '');
+                                                return fill(t('inpatient.oxirgi_yozuv_xx'), fmtDate(last.date), days > 0 ? ` ${fill(t('inpatient.x_kun_oldin'), days)}` : '');
                                             })()}
                                         </p>
                                     </div>
                                 </div>
                             )}
-
-                            {/* ── Harorat varag'i ───────────────────────────── */}
-                            <div>
-                                <h4 className="flex items-center gap-2 text-sm font-semibold text-ink mb-2">
-                                    <Activity className="w-4 h-4" /> {t('inpatient.harorat_varagi')}
-                                </h4>
-                                <VitalsChart vitals={vitals} />
-                            </div>
 
                             {/* ── Kunlik dori varag'i ───────────────────────── */}
                             {mar && (mar.orders || []).length > 0 && (
@@ -924,9 +971,9 @@ export const Inpatient: React.FC<Props> = ({
                                                     {canGiveMeds && detail.status === 'Active' && (
                                                         <div className="flex items-center gap-1.5 shrink-0">
                                                             <button onClick={() => giveMed(o.id, o.dosage)} disabled={marBusy === o.id}
-                                                                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50">
+                                                                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border border-emerald-600 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 dark:text-emerald-300 dark:bg-emerald-900/20 disabled:opacity-50">
                                                                 {marBusy === o.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
-                                                                Berildi
+                                                                {t('wardmap.given')}
                                                             </button>
                                                             <button onClick={() => { setSkipFor(o); setSkipReason(''); }}
                                                                 className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium border border-line text-muted hover:bg-elevated">
@@ -947,7 +994,7 @@ export const Inpatient: React.FC<Props> = ({
                                                                     : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'}`}>
                                                                 {new Date(m.givenAt).toLocaleTimeString('uz-UZ', { hour: '2-digit', minute: '2-digit' })}
                                                                 {' · '}
-                                                                {m.status === 'Given' ? 'berildi' : m.status === 'Refused' ? t('inpatient.rad_etdi') : "o'tkazildi"}
+                                                                {m.status === 'Given' ? t('inp.markGiven') : m.status === 'Refused' ? t('inpatient.rad_etdi') : t('inp.markSkipped')}
                                                                 {m.givenByName ? ` · ${m.givenByName}` : ''}
                                                             </span>
                                                         ))}
@@ -964,36 +1011,36 @@ export const Inpatient: React.FC<Props> = ({
                                 </div>
                             )}
 
-                            {/* ── Ko'chirish tarixi ─────────────────────────── */}
-                            {transferHistory.length > 0 && (
-                                <div>
-                                    <h4 className="flex items-center gap-2 text-sm font-semibold text-ink mb-2">
-                                        <ArrowRightLeft className="w-4 h-4" /> {t('inpatient.kochirishlar')}
-                                    </h4>
-                                    <div className="space-y-1">
-                                        {transferHistory.map((t: any) => (
-                                            <p key={t.id} className="text-xs text-muted">
-                                                {fmtDate(t.movedAt)}
-                                                {t.movedByName ? ` · ${t.movedByName}` : ''}
-                                                {t.reason ? ` — ${t.reason}` : ''}
-                                            </p>
-                                        ))}
+                            {/* ── Harorat varag'i ───────────────────────────── */}
+                            <div>
+                                <h4 className="flex items-center gap-2 text-sm font-semibold text-ink mb-2">
+                                    <Activity className="w-4 h-4" /> {t('inpatient.harorat_varagi')}
+                                </h4>
+                                {detail.status === 'Active' && canWriteRound && (
+                                    <div className="flex flex-wrap items-center gap-2 mb-3" role="group" aria-label={t('inp.vitalsNow')}>
+                                        <input value={vForm.temp} onChange={e => setVForm(f => ({ ...f, temp: e.target.value }))} inputMode="decimal"
+                                            aria-label={t('inp.tempPh')} placeholder={t('inp.tempPh')} className={`${vInputCls} w-28`} />
+                                        <input value={vForm.pulse} onChange={e => setVForm(f => ({ ...f, pulse: e.target.value }))} inputMode="numeric"
+                                            aria-label={t('inp.pulsePh')} placeholder={t('inp.pulsePh')} className={`${vInputCls} w-24`} />
+                                        <input value={vForm.bp} onChange={e => setVForm(f => ({ ...f, bp: e.target.value }))}
+                                            aria-label={t('vitals.bp')} placeholder={t('inp.bpPh')} className={`${vInputCls} w-32`} />
+                                        <button onClick={saveVitals} disabled={saving || !(vForm.temp || vForm.pulse || vForm.bp)}
+                                            className="h-9 px-3 rounded-lg border border-line bg-surface text-sm font-medium text-ink hover:bg-elevated disabled:opacity-50">
+                                            {t('inp.vitalsSave')}
+                                        </button>
                                     </div>
-                                </div>
-                            )}
-
+                                )}
+                                <VitalsChart vitals={vitals} />
+                            </div>
 
                             {/* Obxod qo'shish */}
-                            {detail.status === 'Active' && (
+                            {detail.status === 'Active' && canWriteRound && (
                                 <div className="border border-line rounded-lg p-4">
                                     <h4 className="flex items-center gap-2 text-sm font-semibold text-ink mb-3">
                                         <Stethoscope className="w-4 h-4" /> {t('inpatient.kunlik_obxod')}
                                     </h4>
-                                    <div className="grid grid-cols-3 gap-3 mb-3">
-                                        <input value={roundForm.temperature} onChange={e => setRoundForm(f => ({ ...f, temperature: e.target.value }))} className={inputCls} placeholder={t('inp.tempPh')} />
-                                        <input value={roundForm.bp} onChange={e => setRoundForm(f => ({ ...f, bp: e.target.value }))} className={inputCls} placeholder={t('inp.bpPh')} />
-                                        <input value={roundForm.pulse} onChange={e => setRoundForm(f => ({ ...f, pulse: e.target.value }))} className={inputCls} placeholder={t('inp.pulsePh')} />
-                                    </div>
+                                    {/* Harorat, puls, bosim — yuqoridagi «Harorat varag'i» qatorida: bitta joy,
+                                        ikki forma emas (2026-11-29) */}
                                     <textarea rows={2} value={roundForm.notes} onChange={e => setRoundForm(f => ({ ...f, notes: e.target.value }))} className={`${inputCls} mb-2`} placeholder={t('inp.notesPh')} />
                                     <textarea rows={2} value={roundForm.plan} onChange={e => setRoundForm(f => ({ ...f, plan: e.target.value }))} className={`${inputCls} mb-3`} placeholder={t('inp.planPh')} />
                                     <button onClick={addRound} disabled={saving} className="px-3 py-1.5 bg-primary-600 text-white rounded-lg text-xs font-medium hover:bg-primary-700 disabled:opacity-50">
@@ -1006,15 +1053,15 @@ export const Inpatient: React.FC<Props> = ({
                             {!!detail.rounds?.length && (
                                 <div>
                                     <h4 className="flex items-center gap-2 text-sm font-semibold text-ink mb-2">
-                                        <CalendarDays className="w-4 h-4" /> Obxodlar ({detail.rounds.length})
+                                        <CalendarDays className="w-4 h-4" /> {fill(t('inp.roundsN'), detail.rounds.length)}
                                     </h4>
                                     <div className="space-y-2">
-                                        {detail.rounds.map(r => {
+                                        {roundsDesc(detail).map(r => {
                                             let vs: any = {};
                                             try { vs = r.vitalSigns ? JSON.parse(r.vitalSigns) : {}; } catch { }
                                             return (
                                                 <div key={r.id} className="text-sm border-l-2 border-line pl-3 py-1">
-                                                    <p className="text-xs text-faint">{r.date} {r.doctorName ? `· ${r.doctorName}` : ''}</p>
+                                                    <p className="text-xs text-faint">{fmtDate(r.date)}{r.doctorName ? ` · ${r.doctorName}` : ''}</p>
                                                     {(vs.temperature || vs.bp || vs.pulse) && (
                                                         <p className="text-xs text-muted tabular-nums">
                                                             {vs.temperature && `t ${vs.temperature}°C `}
@@ -1032,7 +1079,7 @@ export const Inpatient: React.FC<Props> = ({
                             )}
 
                             {/* Dori tayinlash */}
-                            {detail.status === 'Active' && (
+                            {detail.status === 'Active' && canPrescribe && (
                                 <div className="border border-line rounded-lg p-4">
                                     <h4 className="flex items-center gap-2 text-sm font-semibold text-ink mb-3">
                                         <Pill className="w-4 h-4" /> {t('inpatient.dori_tayinlash')}
@@ -1068,7 +1115,7 @@ export const Inpatient: React.FC<Props> = ({
                                                     {m.frequency && <span className="text-muted">· {m.frequency}</span>}
                                                     {stopped
                                                         ? <span className="text-[10px] uppercase font-bold text-faint no-underline">{t('inp.stopped')}</span>
-                                                        : canManageStay && (
+                                                        : canPrescribe && (
                                                             <button onClick={() => stopMedication(m.id)} disabled={saving}
                                                                 title={t('inp.stopMed')} aria-label={t('inp.stopMed')}
                                                                 className="ml-auto p-1 text-faint hover:text-red-500 rounded disabled:opacity-50">
@@ -1082,6 +1129,25 @@ export const Inpatient: React.FC<Props> = ({
                                 </div>
                             )}
 
+                            {/* ── Ko'chirish tarixi ─────────────────────────── */}
+                            {transferHistory.length > 0 && (
+                                <div>
+                                    <h4 className="flex items-center gap-2 text-sm font-semibold text-ink mb-2">
+                                        <ArrowRightLeft className="w-4 h-4" /> {t('inpatient.kochirishlar')}
+                                    </h4>
+                                    <div className="space-y-1">
+                                        {transferHistory.map((t: any) => (
+                                            <p key={t.id} className="text-xs text-muted">
+                                                {fmtDate(t.movedAt)}
+                                                {t.movedByName ? ` · ${t.movedByName}` : ''}
+                                                {t.reason ? ` — ${t.reason}` : ''}
+                                            </p>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
+
                             {/* Epikriz: to'rt qism. Eski yotishlarda faqat bitta
                                 matn bor — u ham ko'rsatiladi. */}
                             {(() => {
@@ -1090,7 +1156,7 @@ export const Inpatient: React.FC<Props> = ({
                                     [t('inpatient.kirishdagi_tashxis'), d.admissionDiagnosis],
                                     [t('inpatient.yakuniy_tashxis'), d.finalDiagnosis],
                                     [t('inpatient.otkazilgan_davolash'), d.treatmentGiven],
-                                    ['Tavsiyalar', d.recommendations],
+                                    [t('inp.recommendations'), d.recommendations],
                                     [t('ui.qoshimcha'), d.dischargeSummary],
                                 ];
                                 const filled = parts.filter(([, v]) => v && String(v).trim());
@@ -1109,6 +1175,40 @@ export const Inpatient: React.FC<Props> = ({
                                     </div>
                                 );
                             })()}
+                            {/* HISOB PASTDA — shifokor va hamshira kartani davolash uchun
+                                ochadi; registrator uchun esa hisob birinchi (order-first) */}
+                            <div className={userRole === 'RECEPTIONIST' ? 'order-first' : ''}>
+                            {/* ── Koyka haqi ─────────────────────────────────
+                                Ilgari `dailyRate` bor edi, lekin hisoblaydigan
+                                kod yo'q: bemor sakkiz kun yotib chiqar, hisobda
+                                nol turardi (B44). Karta ochilganda hisob quvib
+                                yetadi va takroriy qator yaratmaydi. */}
+                            {/* ── Yotish hisobi ──────────────────────────────
+                                Statsionar to'lovi tartibi yo'q edi: depozit,
+                                oraliq hisob, chiqarishda yakuniy hisob — hech
+                                narsa. Depozit alohida sxema emas: u avans
+                                (`Patient.balance`), qaror В7. */}
+                            {billing && (
+                                <AdmissionBill
+                                    admission={detail}
+                                    billing={billing}
+                                    bedDays={bedDays}
+                                    clinic={currentClinic}
+                                    canAdd={BILL_WRITERS.includes(userRole || '')}
+                                    canRemove={BILL_REMOVERS.includes(userRole || '')}
+                                    onChanged={async () => {
+                                        /* Javob kelguncha boshqa bemor kartasi ochilgan
+                                           bo'lishi mumkin — begona hisob unga yozilmasin.
+                                           Xato yutilmaydi: blok o'zi aytadi. */
+                                        const id = detail.id;
+                                        const fresh = await api.admissions.billing(id);
+                                        if (detailIdRef.current === id) setBilling(fresh);
+                                    }}
+                                />
+                            )}
+
+                            </div>
+
                         </div>
                     </div>
                 </div>
@@ -1216,7 +1316,7 @@ export const Inpatient: React.FC<Props> = ({
                                         {error && (
                                             <p role="alert" className="mb-2 px-3 py-2 rounded-lg bg-red-50 dark:bg-red-900/20 text-sm text-red-700 dark:text-red-300">{error}</p>
                                         )}
-                                        <p className="block text-sm font-medium text-muted mb-1.5">{t('inp.bedsRepair')}</p>
+                                        <p className="block text-sm font-medium text-muted mb-1.5">{t('inp.beds')}</p>
                                         <ul className="divide-y divide-line border border-line rounded-lg">
                                             {repairable.map(b => (
                                                 <li key={b.id} className="flex items-center gap-2 px-3 py-2">
@@ -1227,6 +1327,13 @@ export const Inpatient: React.FC<Props> = ({
                                                         className="h-8 px-3 rounded-lg border border-line text-xs font-semibold text-muted hover:text-ink hover:bg-elevated disabled:opacity-50">
                                                         {b.status === 'Blocked' ? t('inp.unblockBed') : t('inp.blockBed')}
                                                     </button>
+                                                    {canDeleteBed && (
+                                                        <button type="button" onClick={() => removeBed(b)} disabled={saving}
+                                                            aria-label={`${b.label}: ${t('inp.deleteBed')}`} title={t('inp.deleteBed')}
+                                                            className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-faint hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50">
+                                                            <Trash2 className="w-4 h-4" aria-hidden="true" />
+                                                        </button>
+                                                    )}
                                                 </li>
                                             ))}
                                         </ul>
@@ -1313,7 +1420,7 @@ export const Inpatient: React.FC<Props> = ({
                     <div className="bg-surface rounded-xl w-full max-w-md p-5" onClick={e => e.stopPropagation()}>
                         <h3 className="font-semibold text-ink mb-1">{t('inp.transferBed')}</h3>
                         <p className="text-xs text-muted mb-4">
-                            {transferFor.patientName} · {t('inpatient.hozir')}: {transferFor.bed ? `${transferFor.bed.ward?.name} / ${transferFor.bed.label}` : t('inpatient.koyka_biriktirilmagan_2')}
+                            {transferFor.patientName} · {t('inpatient.hozir')}: {transferFor.bed ? bedText(transferFor.bed) : t('inpatient.koyka_biriktirilmagan_2')}
                         </p>
 
                         {freeBeds.length === 0 ? (
@@ -1357,8 +1464,8 @@ export const Inpatient: React.FC<Props> = ({
                 Ilgari bu `prompt()` edi — bitta qatorli oyna, unda epikriz
                 yozib bo'lmaydi. */}
             {dischargeFor && (
-                <div className="fixed inset-0 bg-black/50 z-[60] flex items-center justify-center p-4" onClick={() => setDischargeFor(null)}>
-                    <div className="bg-surface rounded-xl w-full max-w-2xl max-h-[92vh] flex flex-col" onClick={e => e.stopPropagation()}>
+                <div className="fixed inset-0 bg-black/50 z-[60] flex items-stretch sm:items-center justify-center p-0 sm:p-4" onClick={() => setDischargeFor(null)}>
+                    <div className="bg-surface sm:rounded-xl w-full max-w-2xl h-[100dvh] sm:h-auto sm:max-h-[92vh] flex flex-col" onClick={e => e.stopPropagation()}>
                         <div className="p-5 border-b border-line">
                             <h3 className="font-semibold text-ink">{t('inp.dis.title')}</h3>
                             <p className="text-xs text-muted">
@@ -1366,7 +1473,7 @@ export const Inpatient: React.FC<Props> = ({
                             </p>
                         </div>
 
-                        <div className="p-5 overflow-y-auto space-y-3">
+                        <div className="p-5 overflow-y-auto flex-1 space-y-3">
                             {/* HISOB — BIRINCHI. Klinika summani aynan bemorni
                                 chiqarayotganda kutadi; ilgari bu oynada pul
                                 haqida hech narsa yo'q edi (`DischargeBill`). */}
@@ -1390,7 +1497,7 @@ export const Inpatient: React.FC<Props> = ({
                                 ['admissionDiagnosis', t('inpatient.kirishdagi_tashxis'), 2],
                                 ['finalDiagnosis', t('inpatient.yakuniy_tashxis'), 2],
                                 ['treatmentGiven', t('inpatient.otkazilgan_davolash'), 4],
-                                ['recommendations', 'Tavsiyalar', 3],
+                                ['recommendations', t('inp.recommendations'), 3],
                             ] as const).map(([key, label, rows]) => (
                                 <div key={key}>
                                     <label className="block text-sm font-medium text-muted mb-1.5">{label}</label>

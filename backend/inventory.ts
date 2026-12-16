@@ -239,12 +239,15 @@ export async function applyServiceRecipe(prisma: any, input: {
     userName?: string | null;
     /** Chiqimni muolajaga bog'lash — o'chirilganda qaytarish uchun */
     procedureId?: string | null;
+    /** Necha marta bajarildi (stomatologiya: tishlar soni) — material shuncha marta yechiladi */
+    times?: number;
 }) {
     const lines = await prisma.serviceRecipe.findMany({
         where: { serviceId: input.serviceId, clinicId: input.clinicId },
         include: { item: true },
     });
     if (lines.length === 0) return { applied: 0, cost: 0 };
+    const times = Math.max(1, Math.floor(input.times || 1));
 
     /* HAMMA modda BITTA tranzaksiyada. Ilgari har modda uchun alohida
        `writeOff` chaqirilardi — ya'ni uchinchi moddada xato bo'lsa, birinchi
@@ -261,7 +264,7 @@ export async function applyServiceRecipe(prisma: any, input: {
                 await writeOffCore(tx, {
                     clinicId: input.clinicId,
                     itemId: line.itemId,
-                    quantity: line.quantity,
+                    quantity: line.quantity * times,
                     reason: 'Service',
                     visitId: input.visitId,
                     serviceId: input.serviceId,
@@ -270,7 +273,7 @@ export async function applyServiceRecipe(prisma: any, input: {
                         .filter(Boolean).join(' · '),
                     userName: input.userName,
                 });
-                cost += (line.item?.price || 0) * line.quantity;
+                cost += (line.item?.price || 0) * line.quantity * times;
             }
             return { applied: lines.length, cost: round(cost) };
         }, { timeout: 20000, maxWait: 10000 }),

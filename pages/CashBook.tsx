@@ -1013,6 +1013,7 @@ export const CashBook: React.FC<CashBookProps> = ({
         me: currentUserName,
     };
     const [fixingTx, setFixingTx] = useState<Transaction | null>(null);
+    const fixDayClosed = closures.some(c => (c.date || '').split('T')[0] === date && c.isClosed !== false);
 
     /* TO'LOV NAVBATI — faqat bugun. Uch manba, bitta ro'yxat:
 
@@ -1372,7 +1373,9 @@ export const CashBook: React.FC<CashBookProps> = ({
             {/* Yopilmagan kunlar — kassir unutib qo'ymasin. Bosilsa o'sha kun ochiladi.
                 Oylik daftar o'rnida: kassirga oydan faqat shu savol kerak edi. */}
             {unclosedDays.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-900/15 text-sm text-amber-900 dark:text-amber-200">
+                /* Telefonda bitta qator, yonga suriladi — sanalar uch qatorga
+                   o'ralib, asosiy ro'yxatni pastga itarardi */
+                <div className="flex flex-nowrap sm:flex-wrap overflow-x-auto [scrollbar-width:none] [&>*]:shrink-0 items-center gap-2 px-4 py-2.5 rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-900/15 text-sm text-amber-900 dark:text-amber-200">
                     <AlertCircle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
                     <span className="font-semibold mr-1">{t('cashbook.unclosedDays')}</span>
                     {unclosedDays.map(d => (
@@ -1471,7 +1474,7 @@ export const CashBook: React.FC<CashBookProps> = ({
                                                 egasi ham xato to'lovni tuzata olmasdi. */}
                                             {(() => {
                                                 const tx = transactions.find(x => x.id === row.id);
-                                                if (!tx?.linkedToCharges || !canFixPayment(tx, fixRights)) return null;
+                                                if (!tx || !canFixPayment(tx, fixRights)) return null;
                                                 return (
                                                     <button type="button" onClick={() => setFixingTx(tx)}
                                                         className="h-8 px-2.5 rounded-lg text-[13px] font-semibold text-primary-700 dark:text-primary-300 hover:bg-primary-50 dark:hover:bg-primary-900/30">
@@ -1479,22 +1482,6 @@ export const CashBook: React.FC<CashBookProps> = ({
                                                     </button>
                                                 );
                                             })()}
-                                            {/* Bog'lanmagan chek (avans, eski yozuvlar) — eski qalam/axlat */}
-                                            {onUpdateTransaction && canEditPayments && !transactions.find(t => t.id === row.id)?.linkedToCharges && (
-                                                <button
-                                                    onClick={() => {
-                                                        const tx = transactions.find(t => t.id === row.id);
-                                                        if (tx) openEdit(tx);
-                                                    }}
-                                                    disabled={transactions.find(t => t.id === row.id)?.linkedToCharges}
-                                                    title={transactions.find(t => t.id === row.id)?.linkedToCharges
-                                                        ? t('cashbook.xizmat_qatorlariga_boglangan_chek')
-                                                        : t('ui.tuzatish')}
-                                                    className="p-1.5 rounded-lg text-faint hover:text-primary-600 hover:bg-elevated transition-colors disabled:opacity-30 disabled:hover:text-faint disabled:hover:bg-transparent disabled:cursor-not-allowed"
-                                                >
-                                                    <Pencil className="w-4 h-4" />
-                                                </button>
-                                            )}
                                             {/* Qaytarish — qator bo'yicha, jurnalga tushadi.
                                                 Bu yo'l kerak, chunki hammasini to'lab bo'lgan
                                                 bemorning "To'lanmagan" ro'yxatida qatori yo'q,
@@ -1506,18 +1493,6 @@ export const CashBook: React.FC<CashBookProps> = ({
                                                     className="p-1.5 rounded-lg text-faint hover:text-amber-600 hover:bg-elevated transition-colors"
                                                 >
                                                     <Undo2 className="w-4 h-4" />
-                                                </button>
-                                            )}
-                                            {onDeleteTransaction && canEditPayments && !transactions.find(t => t.id === row.id)?.linkedToCharges && (
-                                                <button
-                                                    onClick={() => setDeletingRow(row)}
-                                                    disabled={transactions.find(t => t.id === row.id)?.linkedToCharges}
-                                                    title={transactions.find(t => t.id === row.id)?.linkedToCharges
-                                                        ? t('cashbook.xizmat_qatorlariga_boglangan_chek_2')
-                                                        : t('ui.ochirish_2')}
-                                                    className="p-1.5 rounded-lg text-faint hover:text-red-600 hover:bg-elevated transition-colors disabled:opacity-30 disabled:hover:text-faint disabled:hover:bg-transparent disabled:cursor-not-allowed"
-                                                >
-                                                    <Trash2 className="w-4 h-4" />
                                                 </button>
                                             )}
                                         </div>
@@ -1909,6 +1884,7 @@ export const CashBook: React.FC<CashBookProps> = ({
                     patientName={payingPatient.name}
                     charges={payingCharges}
                     patientId={payingPatient.patientId}
+                    balance={patients.find(p => p.id === payingPatient.patientId)?.balance || 0}
                     receivedByName={currentUserName}
                     role={userRole}
                     clinic={currentClinic}
@@ -2245,6 +2221,7 @@ export const CashBook: React.FC<CashBookProps> = ({
             {/* ── To'lovni tuzatish ── */}
             <PaymentFixModal
                 clinic={currentClinic}
+                dayClosed={fixDayClosed}
                 tx={fixingTx}
                 onClose={() => setFixingTx(null)}
                 onChanged={() => { onChargesChanged?.(); loadHereNow(); }}

@@ -41,14 +41,17 @@ export function KassaToolbar(p: Props) {
     const isToday = p.date === p.today;
 
     const action = 'inline-flex items-center gap-2 h-10 px-4 rounded-xl text-sm font-semibold transition-colors active:scale-[0.98]';
-    const quiet = `${action} border border-line bg-surface text-ink hover:bg-elevated shadow-sm`;
+    const quiet = `${action} justify-center border border-line bg-surface text-ink hover:bg-elevated shadow-sm`;
     const arrow = 'w-8 h-8 grid place-items-center rounded-lg text-muted hover:text-ink hover:bg-elevated transition-colors disabled:opacity-30 disabled:hover:bg-transparent';
 
     return (
-        <div className="flex flex-wrap items-center gap-3">
+        /* Telefonda (2026-12-16): «To'lov qo'shish» butun qatorda, ostida
+           «Xarajat» va «Inkassatsiya» yonma-yon, keyin sana. Ilgari uchta tugma
+           ikki qatorga tartibsiz o'ralardi. Excel — kompyuter ishi, telefonda yo'q. */
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-3">
             {/* Amallar — faqat bugun: o'tgan kunga pul yozilmaydi */}
             {isToday && p.onPay && (
-                <button type="button" onClick={p.onPay} className={`${action} bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-sm`}>
+                <button type="button" onClick={p.onPay} className={`${action} col-span-2 justify-center max-sm:h-11 bg-emerald-600 hover:bg-emerald-700 text-white font-bold shadow-sm`}>
                     <Plus className="w-4 h-4" aria-hidden="true" />{t('payment.title')}
                 </button>
             )}
@@ -63,8 +66,8 @@ export function KassaToolbar(p: Props) {
                 </button>
             )}
 
-            <div className="ml-auto flex flex-wrap items-center gap-2">
-                <div className="flex items-center gap-0.5 h-10 px-1 rounded-xl border border-line bg-surface shadow-sm">
+            <div className="col-span-2 sm:ml-auto flex flex-wrap items-center gap-2">
+                <div className="flex-1 sm:flex-none flex items-center justify-between gap-0.5 h-10 px-1 rounded-xl border border-line bg-surface shadow-sm">
                     <button type="button" className={arrow} onClick={() => p.onShiftDate(-1)} aria-label={t('finance.cash.prevDay')}>
                         <ChevronLeft className="w-4 h-4" />
                     </button>
@@ -87,7 +90,7 @@ export function KassaToolbar(p: Props) {
                 )}
                 {p.onExport && (
                     <button type="button" onClick={p.onExport} title={t('finance.cash.exportDay')}
-                        className="inline-flex items-center gap-1.5 h-10 px-3 rounded-xl border border-line bg-surface text-sm font-semibold text-muted hover:text-ink hover:bg-elevated shadow-sm">
+                        className="hidden sm:inline-flex items-center gap-1.5 h-10 px-3 rounded-xl border border-line bg-surface text-sm font-semibold text-muted hover:text-ink hover:bg-elevated shadow-sm">
                         <Download className="w-4 h-4" aria-hidden="true" />Excel
                     </button>
                 )}

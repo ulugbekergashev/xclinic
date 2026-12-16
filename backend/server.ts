@@ -5219,8 +5219,14 @@ app.get('/api/lab-orders', authenticateToken, async (req: any, res: any) => {
         if (!clinicId) return res.status(400).json({ error: 'clinicId is required' });
         const user = (req as any).user;
         const where: any = { clinicId: clinicId as string };
+        /* Laborant: o'ziga biriktirilgan VA hali hech kimga biriktirilmagan
+           yo'llanmalar. Ilgari faqat birinchisi edi — lekin yo'llanma
+           yaratadigan joylarning hech biri (qabul, registratura, to'plam,
+           tashqi yo'llanma) laborantni ko'rsatmaydi, ya'ni haqiqiy
+           laborantning proba navbati doim BO'SH edi (2026-11-29). Boshqa
+           laborantga biriktirilgani esa avvalgidek ko'rinmaydi. */
         if (user?.role === 'LAB_TECHNICIAN' && user?.technicianId) {
-            where.technicianId = user.technicianId;
+            where.OR = [{ technicianId: user.technicianId }, { technicianId: null }];
         }
         const orders = await (prisma as any).labOrder.findMany({
             where,
@@ -7416,6 +7422,8 @@ cron.schedule('*/5 * * * *', () => {
 /* «💾 Zaxira nusxa» tugmasi: yangi nusxa olinadi va egaga yuboriladi */
 let lastTelegramBackupMs = 0;
 const TELEGRAM_BACKUP_GAP_MS = 5 * 60_000;
+/* Bot yozuv yaratdi (bazada yo'q odamning so'rovi) — ochiq Kalendar darhol yangilansin */
+botManager.setChangeHandler((clinicId: string) => emitEvent(clinicId, 'data.changed', { resource: 'appointments' }));
 botManager.setBackupHandler(async () => {
     /* Ketma-ket bosish va rejali nusxa bilan ustma-ust tushmasin */
     if (Date.now() - lastTelegramBackupMs < TELEGRAM_BACKUP_GAP_MS) {

@@ -85,7 +85,9 @@ test.describe('Laboratoriya liniyasi', () => {
         await expect(line.locator(`button[title^="${name} — "]`)).toHaveCount(0, { timeout: 15_000 });
         const ready = line.locator('li', { hasText: name });
         await expect(ready).toBeVisible();
-        await expect(ready).toContainText(/shifokor hali ko'rmagan/);
+        /* Tashqi (qabulsiz) yo'llanma: «Ko'rdim» faqat qabul varag'idan qo'yiladi,
+           shuning uchun bu yerda «ko'rmagan» belgisi chiqmaydi (2026-11-29) */
+        await expect(ready).not.toContainText(/ko'rmagan/);
     });
 
     test("eski yo'llanmalar yig'iq turadi va jurnalda «Proba olindi» yo'q", async ({ page }) => {

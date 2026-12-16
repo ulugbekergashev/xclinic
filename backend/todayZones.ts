@@ -120,7 +120,7 @@ export function registerTodayZonesRoutes(app: express.Express, deps: Deps) {
                 }),
                 prisma.labOrder.findMany({
                     where: { clinicId, status: 'Completed', completedAt: { gte: start, lte: end } },
-                    select: { seenByDoctorAt: true },
+                    select: { seenByDoctorAt: true, visitId: true },
                 }),
                 prisma.ward.findMany({
                     where: { clinicId, isActive: true },
@@ -200,7 +200,10 @@ export function registerTodayZonesRoutes(app: express.Express, deps: Deps) {
                 },
                 ready: {
                     count: readyToday.length,
-                    unseen: readyToday.filter((o: any) => !o.seenByDoctorAt).length,
+                    /* «Ko'rdim» faqat qabul varag'idan qo'yiladi — qabulsiz (tashqi)
+                       yo'llanma hech qachon «ko'rilgan» bo'lmasdi va bu son
+                       abadiy qolardi (2026-11-29). Shuning uchun faqat qabuldagilar. */
+                    unseen: readyToday.filter((o: any) => o.visitId && !o.seenByDoctorAt).length,
                 },
             } : null;
 

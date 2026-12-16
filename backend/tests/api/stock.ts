@@ -482,6 +482,23 @@ async function auditStockFixes() {
         String((await itemById(e?.id))?.quantity));
     ok('partiya ham tiklandi', Math.round(byNumber(await batchesOf(e?.id), 'R')?.quantity) === 10);
     ok('INVARIANT saqlandi', Math.abs((await movementSum(e?.id)) - 10) < 0.001);
+
+    /* ── STOMATOLOGIYA: narx va material tishlar soniga ko'payadi (2026-12-16) ── */
+    console.log('\n═══ TISHLAR: narx × tishlar soni ═══════════════════');
+    const teethProc = await api('POST', `/visits/${visit?.id}/procedures`, { serviceId: svc?.id, teeth: [21, 11, 12, 11] });
+    ok("3 tishga xizmat qo'shildi (takror olib tashlandi)", teethProc.status === 200, `status: ${teethProc.status}`);
+    const charges = (await api('GET', `/visits/${visit?.id}/charges`)).data?.charges || [];
+    const tc = charges.find((c: any) => c.sourceId === teethProc.data?.id);
+    ok('qatorda soni 3, jami 3 × 30 000 = 90 000', tc?.quantity === 3 && Math.round(tc?.total) === 90000,
+        `qty: ${tc?.quantity}, total: ${tc?.total}`);
+    ok('nomida tish raqamlari tartib bilan', String(tc?.name || '').includes('(tish 11, 12, 21)'), String(tc?.name));
+    ok('material ham 3 marta chiqdi (10 → 4)', Math.round((await itemById(e?.id))?.quantity) === 4,
+        String((await itemById(e?.id))?.quantity));
+    const badTooth = await api('POST', `/visits/${visit?.id}/procedures`, { serviceId: svc?.id, teeth: [19] });
+    ok("yo'q tish raqami (19) — 400", badTooth.status === 400, `status: ${badTooth.status}`);
+    const delTeeth = await api('DELETE', `/visit-procedures/${teethProc.data?.id}`);
+    ok("o'chirilganda material to'liq qaytdi (4 → 10)", delTeeth.status === 200 && Math.round((await itemById(e?.id))?.quantity) === 10,
+        String((await itemById(e?.id))?.quantity));
 }
 
 main().catch((e) => { console.error('Sinov yiqildi:', e); process.exit(1); });

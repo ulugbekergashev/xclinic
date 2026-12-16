@@ -7,8 +7,9 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import {
     UserPlus, Search, ArrowRight, Printer, Plus,
     CheckCircle, AlertCircle, X, Phone,
-    FlaskConical, BellRing, CalendarClock, Tv, Wallet, BedDouble,
+    FlaskConical, BellRing, CalendarClock, Tv, Wallet, BedDouble, ChevronDown,
 } from 'lucide-react';
+import { useMedia, PHONE_MEDIA } from '../hooks/useMedia';
 import { Patient, Doctor, Department, Service, Visit, Clinic, UserRole, Appointment, Admission, LabTest, MODALITY_LABELS, TodayZones as Zones } from '../types';
 import { visitWork, modalityOfName } from '../utils/visitWork';
 import { api } from '../services/api';
@@ -153,6 +154,8 @@ export const Reception: React.FC<Props> = ({
     const [complaints, setComplaints] = useState('');
     /** Tashqi yo'llanma: bo'sh — o'zi keldi */
     const [referrer, setReferrer] = useState('');
+    /* Telefonda Shikoyat va «Kim yo'naltirdi» yig'iq turadi — ular ixtiyoriy. */
+    const [moreFields, setMoreFields] = useState(false);
     /* MARSHRUT: shifokor qabuliga qo'shimcha — tahlillar va tekshiruvlar.
        Bemor bitta kelishda bir necha joyga boradi; ilgari registrator faqat
        shifokor qabulini ocha olardi, tahlilni esa shifokor kartadan
@@ -402,6 +405,20 @@ export const Reception: React.FC<Props> = ({
         [services, departmentId],
     );
 
+    /* Telefonda shifokor ro'yxat (select) emas, katta tugma bo'lib
+       chiqadi va har birida hozir nechta odam kutayotgani yoziladi —
+       registrator bo'shroq shifokorni ko'rib tanlaydi. */
+    const isPhone = useMedia(PHONE_MEDIA);
+    const waitingByDoctor = useMemo(() => {
+        const m = new Map<string, number>();
+        for (const v of todayVisits) {
+            if (v.doctorId && (v.status === 'Waiting' || v.status === 'Called')) {
+                m.set(v.doctorId, (m.get(v.doctorId) || 0) + 1);
+            }
+        }
+        return m;
+    }, [todayVisits]);
+
     /** Qabulni ochishga nima to'sqinlik qilyapti. `null` — hammasi tayyor. */
     const blockingReason = useMemo(() => {
         if (!patient) return t('today.avval_bemorni_tanlang_yoki');
@@ -475,7 +492,7 @@ export const Reception: React.FC<Props> = ({
 
     const reset = () => {
         setPatient(null); setSearch(''); setDepartmentId(''); setDoctorId('');
-        setServiceId(''); setComplaints(''); setReferrer(''); setError('');
+        setServiceId(''); setComplaints(''); setReferrer(''); setError(''); setMoreFields(false);
         setLabPick([]); setStudyPick([]);
     };
 
@@ -1030,7 +1047,8 @@ ${routeHtml}
                 (`utils/navigation.ts`). Pul sarlavhaning yonida, sokin
                 qatorda: plitka emas, chunki bu raqamning ishi Kassada. */}
             <div className="flex flex-wrap xl:flex-nowrap items-center gap-x-3 gap-y-2">
-                <h1 className="text-xl font-bold text-ink shrink-0">{t('nav.today')}</h1>
+                {/* Telefonda nom yuqori qatorda turadi — bu yerda takrorlanmaydi */}
+                <h1 className="hidden lg:block text-xl font-bold text-ink shrink-0">{t('nav.today')}</h1>
                 {/* Sana loyihaning O'Z formatlagichidan. `toLocaleDateString('uz-UZ')`
                     Chrome da «M09 6, Sun» beradi — `uz` lokali to'liq emas. Xuddi
                     shu sabab bilan raqamlar ham `formatNumber` orqali chiqadi. */}
@@ -1043,9 +1061,9 @@ ${routeHtml}
                     «To'lov kutmoqda» guruhida turadi. */}
                 {canRegister && (ownerCash != null || dueTotal.people > 0) && (
                     <button type="button" onClick={() => navigate('/finance')}
-                        className="min-w-0 inline-flex items-center gap-2 text-sm text-muted hover:text-ink transition-colors">
-                        <Wallet className="w-4 h-4 text-faint shrink-0" />
-                        <span className="truncate">
+                        className="min-w-0 basis-full sm:basis-auto inline-flex items-start sm:items-center gap-2 text-left text-sm text-muted hover:text-ink transition-colors">
+                        <Wallet className="w-4 h-4 text-faint shrink-0 mt-0.5 sm:mt-0" />
+                        <span className="sm:truncate">
                             {ownerCash != null && (
                                 <>{t('ownerhome.bugun_kassaga')} <b className="font-bold text-ink tabular-nums">{formatNumber(ownerCash)}</b> {t('ui.som')}</>
                             )}
@@ -1058,10 +1076,13 @@ ${routeHtml}
                         </span>
                     </button>
                 )}
-                <div className="ml-auto shrink-0 flex items-center gap-2">
+                {/* Telefonda: ikki katta tugma yonma-yon, butun kenglikda. Ilgari
+                    «Yangi qabul» ekrandan chiqib, yarmi kesilib turardi. Tablo —
+                    zaldagi televizor uchun, telefonda kerak emas. */}
+                <div className="w-full sm:w-auto sm:ml-auto shrink-0 grid grid-cols-2 sm:flex items-center gap-2">
                     {canRegister && (
                         <button onClick={() => navigate('/board')}
-                            className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium border border-line text-muted hover:border-primary-400">
+                            className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium border border-line text-muted hover:border-primary-400">
                             <Tv className="w-4 h-4" /> {t('today.board')}
                         </button>
                     )}
@@ -1071,13 +1092,13 @@ ${routeHtml}
                         skaner ham shu oynani ochadi. */}
                     {canRegister && (
                         <button type="button" onClick={() => setShowPayment(true)}
-                            className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold border border-line text-ink hover:border-primary-400">
+                            className="flex items-center justify-center gap-2 px-4 h-11 sm:h-auto sm:py-2 rounded-lg text-sm font-semibold border border-line text-ink hover:border-primary-400">
                             <Wallet className="w-4 h-4" /> {t('payment.title')}
                         </button>
                     )}
                     {canRegister && (
                         <button type="button" onClick={openIntake} title="F2"
-                            className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-primary-600 text-white hover:bg-primary-700">
+                            className="flex items-center justify-center gap-2 px-4 h-11 sm:h-auto sm:py-2 rounded-lg text-sm font-semibold bg-primary-600 text-white hover:bg-primary-700">
                             <Plus className="w-4 h-4" /> {t('today.newVisit')}
                         </button>
                     )}
@@ -1245,7 +1266,7 @@ ${routeHtml}
         {canRegister && (
             <Modal isOpen={showIntake} onClose={closeIntake} title={t('today.newVisit')} className="max-w-3xl">
                 <div className="space-y-4">
-                    <div className="flex items-center gap-2 text-sm">
+                    <div className="hidden sm:flex items-center gap-2 text-sm">
                         {[['1', t('ui.bemor')], ['2', t('ui.bolim_2')], ['3', t('nav.visit')]].map(([n, label], i) => {
                             const idx = i + 1;
                             const cls = step > idx ? stepDone : step === idx ? stepNow : stepIdle;
@@ -1361,14 +1382,41 @@ ${routeHtml}
                                     {t('ui.shifokor_2')}{isDiagnosticDept ? '' : ' *'}
                                     {deptDoctors.length === 0 && departmentId ? t('today.bolimda_shifokor_yoq') : ''}
                                 </label>
-                                <select id="rc-doctor" value={doctorId} onChange={e => setDoctorId(e.target.value)}
-                                    disabled={!departmentId} className={inputCls}>
-                                    <option value="">
-                                        {!departmentId ? t('visit.pickDept')
-                                            : isDiagnosticDept ? t('reception.unassigned') : t('today.shifokorni_tanlang_2')}
-                                    </option>
-                                    {deptDoctors.map(d => <option key={d.id} value={d.id}>{formatFullName(d)}</option>)}
-                                </select>
+                                {isPhone && departmentId && deptDoctors.length > 0 ? (
+                                    <div id="rc-doctor" role="radiogroup" aria-label={t('ui.shifokor_2')} className="grid gap-1.5">
+                                        {[
+                                            ...(isDiagnosticDept ? [{ id: '', name: t('reception.unassigned') }] : []),
+                                            ...deptDoctors.map(d => ({ id: d.id, name: formatFullName(d) })),
+                                        ].map(d => {
+                                            const on = doctorId === d.id;
+                                            const waiting = d.id ? waitingByDoctor.get(d.id) || 0 : 0;
+                                            return (
+                                                <button key={d.id || 'none'} type="button" role="radio" aria-checked={on}
+                                                    onClick={() => setDoctorId(d.id)}
+                                                    className={`flex items-center gap-2 h-12 px-3 rounded-lg border text-left text-sm font-semibold transition-colors ${on
+                                                        ? 'border-primary-600 bg-primary-600 text-white'
+                                                        : 'border-line bg-surface text-ink'}`}>
+                                                    <span className="min-w-0 flex-1 truncate">{d.name}</span>
+                                                    {d.id && (
+                                                        <span className={`shrink-0 text-xs font-medium ${on ? 'text-white/85' : waiting ? 'text-amber-600 dark:text-amber-400' : 'text-faint'}`}>
+                                                            {waiting} {t('flow.legend.waiting')}
+                                                        </span>
+                                                    )}
+                                                    {on && <CheckCircle className="w-4 h-4 shrink-0" />}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                ) : (
+                                    <select id="rc-doctor" value={doctorId} onChange={e => setDoctorId(e.target.value)}
+                                        disabled={!departmentId} className={inputCls}>
+                                        <option value="">
+                                            {!departmentId ? t('visit.pickDept')
+                                                : isDiagnosticDept ? t('reception.unassigned') : t('today.shifokorni_tanlang_2')}
+                                        </option>
+                                        {deptDoctors.map(d => <option key={d.id} value={d.id}>{formatFullName(d)}</option>)}
+                                    </select>
+                                )}
                             </div>
                             <div>
                                 <label htmlFor="rc-service" className="block text-xs font-medium text-muted mb-1.5">{t('today.xizmat_qabul_turi')}</label>
@@ -1383,14 +1431,24 @@ ${routeHtml}
                                     </p>
                                 )}
                             </div>
-                            <div>
-                                <label htmlFor="rc-complaints" className="block text-xs font-medium text-muted mb-1.5">{t('today.shikoyat_ixtiyoriy')}</label>
-                                <input id="rc-complaints" value={complaints} onChange={e => setComplaints(e.target.value)} className={inputCls} placeholder={t('reception.complaintsPh')} />
-                            </div>
-                            <div className="sm:col-span-2">
-                                <ReferrerField value={referrer} onChange={setReferrer} className={inputCls}
-                                    labelClassName="block text-xs font-medium text-muted mb-1.5" />
-                            </div>
+                            {isPhone && !moreFields && !complaints && !referrer ? (
+                                <button type="button" onClick={() => setMoreFields(true)} aria-expanded={false}
+                                    className="flex items-center justify-between h-11 px-3 rounded-lg border border-dashed border-line text-sm font-medium text-muted">
+                                    <span className="truncate">+ {t('today.moreFields')}</span>
+                                    <ChevronDown className="w-4 h-4 shrink-0" />
+                                </button>
+                            ) : (
+                                <>
+                                    <div>
+                                        <label htmlFor="rc-complaints" className="block text-xs font-medium text-muted mb-1.5">{t('today.shikoyat_ixtiyoriy')}</label>
+                                        <input id="rc-complaints" value={complaints} onChange={e => setComplaints(e.target.value)} className={inputCls} placeholder={t('reception.complaintsPh')} />
+                                    </div>
+                                    <div className="sm:col-span-2">
+                                        <ReferrerField value={referrer} onChange={setReferrer} className={inputCls}
+                                            labelClassName="block text-xs font-medium text-muted mb-1.5" />
+                                    </div>
+                                </>
+                            )}
                         </div>
                     </div>
 

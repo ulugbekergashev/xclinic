@@ -602,7 +602,7 @@ const DEMO_ROUNDS: InpatientRound[] = [
 ];
 
 /** Dori berilgani (hamshira belgisi) va palatadan palataga o'tkazishlar. */
-const DEMO_ADMINISTRATIONS: { id: string; orderId: string; at: string; note: string }[] = [
+const DEMO_ADMINISTRATIONS: { id: string; orderId: string; at: string; note: string | null; status?: string; skipReason?: string | null }[] = [
     { id: 'demo-adm-give-1', orderId: 'demo-med-1', at: dayShift(-1), note: 'Berildi' },
 ];
 const DEMO_TRANSFERS: any[] = [];
@@ -828,7 +828,7 @@ const DEMO_STUDIES: DiagnosticStudy[] = STUDY_NAMES.map((name, i) => {
        Diagnostika sahifasidagi «Navbat» namoyishda bo'sh turmasin */
     ([
         { pid: 1, name: 'Exokardiografiya (yurak UZI)', modality: 'UZI', mins: 26 },
-        { pid: 9, name: 'Elektrokardiogramma (EKG)', modality: 'EKG', mins: 14 },
+        { pid: 13, name: 'Elektrokardiogramma (EKG)', modality: 'EKG', mins: 14 },
     ] as { pid: number; name: string; modality: Modality; mins: number }[]).map((q, i) => {
         const patientId = `demo-patient-${q.pid}`;
         const p = DEMO_PATIENTS.find(x => x.id === patientId);
@@ -851,6 +851,43 @@ const DEMO_STUDIES: DiagnosticStudy[] = STUDY_NAMES.map((name, i) => {
         } as DiagnosticStudy;
     }),
 );
+
+/* DEMO tekshiruvlarini haqiqatga yaqinlashtirish (2026-11-29):
+   · tayyorlarida xulosa matni bor — ilgari ochilganda forma bo'sh edi va
+     yana «Tayyor deb belgilash» chiqardi;
+   · narx katalogdagi xizmatdan (OPG 180 000 turardi, katalogda 120 000);
+   · «Hozir xonada» — bugun boshlangan (KT uch kundan beri xonada turardi). */
+(function polishDemoStudies() {
+    const TEXT: Record<string, { findings: string; conclusion: string }> = {
+        RENTGEN: {
+            findings: "Tish qatorlari to'liq. 36-tish ildiz uchida 3 mm li siyraklanish o'chog'i. Suyak to'qimasi zichligi yoshga mos.",
+            conclusion: '36-tish surunkali apikal periodontit belgilari.',
+        },
+        UZI: {
+            findings: "Chap qorincha o'lchamlari normada, devorlar qalinligi 10 mm. Qisqarish fraksiyasi 62%. Klapanlar o'zgarmagan.",
+            conclusion: "Exokardiografik ko'rsatkichlar yosh normasida.",
+        },
+        EKG: {
+            findings: "Sinus ritmi, YuQS 74/min. Elektr o'qi normal holatda. ST segmenti izoelektrik chiziqda.",
+            conclusion: "EKG normada.",
+        },
+        KT: {
+            findings: "Yuqori jag' bo'shlig'i shilliq qavati 4 mm gacha qalinlashgan. Suyak devorlari butun.",
+            conclusion: "O'ng yuqori jag' bo'shlig'ida surunkali sinusit belgilari.",
+        },
+    };
+    for (const s of DEMO_STUDIES) {
+        const svc = DEMO_SERVICES.find(x => x.name === s.name);
+        if (svc) s.price = svc.price;
+        if (s.status === 'Completed' && !s.conclusion) Object.assign(s, /pritsel/i.test(s.name)
+            ? { findings: "21-tish ildiz kanali to'liq plombalangan, plomba material cho'qqigacha yetgan. Periapikal to'qima o'zgarmagan.", conclusion: "21-tish kanali sifatli plombalangan." }
+            : TEXT[s.modality] || TEXT.UZI);
+        if (s.status === 'InProgress' && !s.visitId) {
+            s.orderedAt = new Date(Date.now() - 55 * 60_000).toISOString();
+            s.performedAt = null;
+        }
+    }
+})();
 
 const DEMO_PRESCRIPTIONS: Prescription[] = [0, 1, 2, 3, 4].map(i => {
     const patientId = `demo-patient-${i + 6}`;
@@ -1017,6 +1054,16 @@ const demoFlag = (value: string, refLow?: number, refHigh?: number): 'Low' | 'Hi
     return 'Normal';
 };
 
+/** Yosh — bemor kartasidagi tug'ilgan sanadan (normani tanlash uchun) */
+const demoAgeOf = (patientId?: string | null): number | null => {
+    const dob = DEMO_PATIENTS.find(p => p.id === patientId)?.dob;
+    if (!dob) return null;
+    const b = new Date(dob); const n = new Date();
+    let age = n.getFullYear() - b.getFullYear();
+    if (n.getMonth() < b.getMonth() || (n.getMonth() === b.getMonth() && n.getDate() < b.getDate())) age--;
+    return isNaN(age) ? null : age;
+};
+
 /** Yo'llanmaning to'liq ko'rinishi — natija oynasi shu shaklni kutadi. */
 const demoLabResults = (orderId: string) => {
     const order = DEMO_LAB_ORDERS.find(o => o.id === orderId);
@@ -1024,17 +1071,9 @@ const demoLabResults = (orderId: string) => {
         // Yo'llanma tahlillari bilan yozilgan (kartadan, registraturadan) — o'shalar
         DEMO_ORDER_ITEMS[orderId] = order.items.map(i => ({ id: i.id, testId: i.testId }));
     }
-    if (!DEMO_ORDER_ITEMS[orderId]) {
-        /* Yo'llanmada tahlil ro'yxati yo'q — katalogdan ikkitasi
-           BARQAROR tanlanadi (id dan hisoblanadi, tasodifiy emas). */
-        const active = DEMO_LAB_TESTS.filter(t => t.isActive);
-        const seed = Array.from(orderId).reduce((s, ch) => s + ch.charCodeAt(0), 0);
-        const picked = active.length
-            ? [active[seed % active.length], active[(seed + 3) % active.length]]
-                .filter((t, i, arr) => arr.findIndex(x => x.id === t.id) === i)
-            : [];
-        DEMO_ORDER_ITEMS[orderId] = picked.map((t, i) => ({ id: `${orderId}-item-${i + 1}`, testId: t.id }));
-    }
+    /* Tahlili yo'q yo'llanmaga endi tasodifiy tahlil «tanlanmaydi»: shu sabab
+       protez buyurtmasi qon tahlilini ko'rsatardi (2026-11-29) */
+    if (!DEMO_ORDER_ITEMS[orderId]) DEMO_ORDER_ITEMS[orderId] = [];
     const items = DEMO_ORDER_ITEMS[orderId].map(it => {
         const test = DEMO_LAB_TESTS.find(t => t.id === it.testId);
         const params = DEMO_LAB_PARAMS[it.testId] || [{ name: test?.name || 'Natija' }];
@@ -1063,8 +1102,8 @@ const demoLabResults = (orderId: string) => {
         id: orderId, items,
         /* Yosh va jins normalarni tanlash uchun kerak; demoda bemor
            kartasidan olinadi, topilmasa null — ekran shunga tayyor. */
-        patientAge: null as number | null,
-        patientSex: null as string | null,
+        patientAge: demoAgeOf(order?.patientId),
+        patientSex: (DEMO_PATIENTS.find(p => p.id === order?.patientId)?.gender as string) || null,
         /* Server `loadLabResultView` kabi: klinika tasdiqlashni yoqqanmi */
         verifyRequired: !!(DEMO_CLINIC as any).labVerifyRequired,
     };
@@ -1945,6 +1984,86 @@ const saveDemoState = () => {
    yoziladi (qabullar ham shunday — vaqtlar «hozir»dan sanaladi); hisob
    qatori, tashxis va retsept esa faqat bo'lmasa qo'shiladi — foydalanuvchi
    namoyishda to'lagan pul qaytib «to'lanmagan» bo'lib qolmasin. */
+/* ── DEMO: KLINIK LABORATORIYA (2026-11-29) ─────────────────────────────
+   Liniyaning uch ustuni ham ishlayotgan holda ko'rinsin: navbatda uch kishi
+   (bittasi shoshilinch), ishlanmoqda uchta yo'llanma (bittasida muddat
+   o'tgan, bittasida tahlilning yarmi tayyor), bugun tayyor ikkitasi (biri
+   norma tashqarisida — Aziza, bemor kartasidagi seed), tarixda esa eski
+   natijalar, kelmay qolgan bemor va bekor qilingan yo'llanma.
+   Vaqtlar HOZIRGA nisbatan — demo qaysi kuni ochilsa ham jonli. */
+(function seedDemoLab() {
+    const clinicId = 'demo-clinic-1';
+    const minsAgo = (m: number) => new Date(Date.now() - m * 60000).toISOString();
+    const put = (row: LabOrder) => {
+        const i = DEMO_LAB_ORDERS.findIndex(x => x.id === row.id);
+        if (i === -1) DEMO_LAB_ORDERS.push(row); else DEMO_LAB_ORDERS[i] = row;
+    };
+    const doctor = (id: string) => {
+        const d = DEMO_DOCTORS.find(x => x.id === id);
+        return d ? { doctorId: id, doctorName: `Dr. ${d.firstName} ${d.lastName}` } : { doctorId: undefined, doctorName: '' };
+    };
+    const code = (min: number, seq: number) => {
+        const t = new Date(Date.now() - min * 60000 + 5 * 3600e3);
+        const p2 = (n: number) => String(n).padStart(2, '0');
+        return `${p2(t.getUTCFullYear() % 100)}${p2(t.getUTCMonth() + 1)}${p2(t.getUTCDate())}${String(seq).padStart(4, '0')}`;
+    };
+    type Spec = {
+        id: string; pid: number; doc?: string; tests: string[]; urgent?: boolean;
+        status: LabOrder['status']; ordered: number; collected?: number; completed?: number;
+        seq?: number; values?: Record<string, string[]>;
+    };
+    const SPECS: Spec[] = [
+        // Proba olish navbati
+        { id: 'demo-lab-q1', pid: 2, doc: 'demo-doctor-2', tests: ['demo-lt-1', 'demo-lt-5'], urgent: true, status: 'Ordered', ordered: 12 },
+        { id: 'demo-lab-q2', pid: 5, doc: 'demo-doctor-5', tests: ['demo-lt-3', 'demo-lt-2'], status: 'Ordered', ordered: 25 },
+        { id: 'demo-lab-q3', pid: 14, tests: ['demo-lt-1'], status: 'Ordered', ordered: 6 },
+        // Ishlanmoqda
+        { id: 'demo-lab-w1', pid: 9, doc: 'demo-doctor-3', tests: ['demo-lt-9', 'demo-lt-4'], urgent: true, status: 'Collected', ordered: 110, collected: 90, seq: 3,
+            values: { 'demo-lt-9': ['6.4', '3.9', '1.1', '1.5'] } },
+        { id: 'demo-lab-w2', pid: 11, doc: 'demo-doctor-5', tests: ['demo-lt-10', 'demo-lt-6', 'demo-lt-2'], status: 'Collected', ordered: 200, collected: 180, seq: 2 },
+        { id: 'demo-lab-w3', pid: 6, doc: 'demo-doctor-1', tests: ['demo-lt-3', 'demo-lt-1'], status: 'Collected', ordered: 55, collected: 40, seq: 4 },
+        // Bugun tayyor (Aziza — seedDemoPatientCard)
+        { id: 'demo-lab-r1', pid: 5, doc: 'demo-doctor-5', tests: ['demo-lt-5', 'demo-lt-9'], status: 'Completed', ordered: 240, collected: 230, completed: 150, seq: 1,
+            values: { 'demo-lt-5': ['94', '3.1'], 'demo-lt-9': ['4.6', '2.4', '1.4', '1.2'] } },
+        // Tarix
+        { id: 'demo-lab-h1', pid: 8, doc: 'demo-doctor-1', tests: ['demo-lt-1'], status: 'Completed', ordered: 3 * 1440 + 200, collected: 3 * 1440 + 190, completed: 3 * 1440 + 60, seq: 7,
+            values: { 'demo-lt-1': ['132', '4.5', '6.8', '240', '9'] } },
+        { id: 'demo-lab-h2', pid: 7, doc: 'demo-doctor-2', tests: ['demo-lt-1', 'demo-lt-2'], status: 'Ordered', ordered: 2 * 1440 + 30 },
+        { id: 'demo-lab-h3', pid: 10, doc: 'demo-doctor-4', tests: ['demo-lt-7'], status: 'Cancelled', ordered: 4 * 1440 },
+        { id: 'demo-lab-h4', pid: 12, doc: 'demo-doctor-5', tests: ['demo-lt-6', 'demo-lt-11'], status: 'Completed', ordered: 5 * 1440 + 120, collected: 5 * 1440 + 110, completed: 3 * 1440, seq: 12,
+            values: { 'demo-lt-6': ['5.6'], 'demo-lt-11': ['11.2'] } },
+    ];
+    for (const s of SPECS) {
+        const patientId = `demo-patient-${s.pid}`;
+        const items = s.tests.map((testId, i) => {
+            const test = DEMO_LAB_TESTS.find(x => x.id === testId);
+            const vals = s.values?.[testId];
+            return {
+                id: `${s.id}-i${i + 1}`, orderId: s.id, testId,
+                testName: test?.name || 'Tahlil', price: test?.price || 0,
+                status: (s.status === 'Completed' || vals ? 'Completed' : 'Pending') as any,
+            };
+        });
+        DEMO_ORDER_ITEMS[s.id] = items.map(x => ({ id: x.id, testId: x.testId }));
+        for (const it of items) {
+            (s.values?.[it.testId] || []).forEach((value, i) => {
+                DEMO_RESULT_VALUES[`${it.id}:${it.testId}-p${i + 1}`] = { value };
+            });
+        }
+        put({
+            id: s.id, clinicId, patientId, patientName: demoName(patientId),
+            ...(s.doc ? doctor(s.doc) : { doctorName: '' }),
+            status: s.status, priority: s.urgent ? 'Urgent' : 'Normal',
+            orderedAt: minsAgo(s.ordered),
+            sampleCollectedAt: s.collected != null ? minsAgo(s.collected) : null,
+            completedAt: s.completed != null ? minsAgo(s.completed) : null,
+            sampleCode: s.seq != null && s.collected != null ? code(s.collected, s.seq) : null,
+            totalPrice: items.reduce((n, x) => n + x.price, 0),
+            items,
+        } as unknown as LabOrder);
+    }
+})();
+
 (function seedDemoPatientCard() {
     const patientId = 'demo-patient-1';
     const visit = DEMO_VISITS.find(v => v.patientId === patientId);
@@ -2419,9 +2538,9 @@ const DEMO_NURSES: any[] = [
 
 /** Harorat varag'i — ko'rsatkichlar vaqt qatori. */
 const DEMO_VITALS: any[] = [
-    { id: 'demo-vital-1', patientId: 'demo-patient-1', admissionId: 'demo-adm-1', kind: 'Temperature', value: 38.4, unit: '°C', measuredAt: dayShift(-3) },
-    { id: 'demo-vital-2', patientId: 'demo-patient-1', admissionId: 'demo-adm-1', kind: 'Temperature', value: 37.8, unit: '°C', measuredAt: dayShift(-2) },
-    { id: 'demo-vital-3', patientId: 'demo-patient-1', admissionId: 'demo-adm-1', kind: 'Temperature', value: 36.9, unit: '°C', measuredAt: dayShift(-1) },
+    { id: 'demo-vital-1', patientId: 'demo-patient-1', admissionId: 'demo-adm-1', kind: 'Temp', value: 38.4, unit: '°C', measuredAt: dayShift(-3) },
+    { id: 'demo-vital-2', patientId: 'demo-patient-1', admissionId: 'demo-adm-1', kind: 'Temp', value: 37.8, unit: '°C', measuredAt: dayShift(-2) },
+    { id: 'demo-vital-3', patientId: 'demo-patient-1', admissionId: 'demo-adm-1', kind: 'Temp', value: 36.9, unit: '°C', measuredAt: dayShift(-1) },
     { id: 'demo-vital-4', patientId: 'demo-patient-1', admissionId: 'demo-adm-1', kind: 'Pulse', value: 84, unit: "zarb/daq", measuredAt: dayShift(-2) },
     { id: 'demo-vital-5', patientId: 'demo-patient-1', admissionId: 'demo-adm-1', kind: 'Pulse', value: 76, unit: "zarb/daq", measuredAt: dayShift(-1) },
 ];
@@ -2466,7 +2585,8 @@ const demoSyncBeds = () => {
     const busy = new Set(DEMO_ADMISSIONS.filter(a => a.status === 'Active').map(a => a.bedId));
     DEMO_BEDS.forEach(b => {
         if (busy.has(b.id)) b.status = 'Occupied';
-        else if (b.status === 'Occupied') b.status = 'Free';
+        // Server kabi: bo'shagan koyka avval tozalashga ketadi (backend/inpatient.ts)
+        else if (b.status === 'Occupied') b.status = 'Cleaning';
     });
 };
 
@@ -3211,6 +3331,35 @@ export const api = {
             return fetchJson<Transaction>(`/transactions/${id}/method`, {
                 method: 'POST', body: JSON.stringify({ method, reason, label: label || undefined }),
             });
+        },
+        /** To'lovni tuzatish — summa va/yoki usul (DentaCRM'dagi kabi, 2026-11-29) */
+        edit: (id: string, data: { amount?: number; method?: string; label?: string | null; reason?: string }) => {
+            if (isDemoMode()) {
+                const i = DEMO_TRANSACTIONS.findIndex(t => t.id === id);
+                if (i === -1) return Promise.reject(new Error('Chek topilmadi'));
+                const tx = DEMO_TRANSACTIONS[i];
+                const next = { ...tx };
+                if (data.amount !== undefined && Math.round(data.amount) !== Math.round(tx.amount || 0)) {
+                    const delta = Math.round(data.amount) - Math.round(tx.amount || 0);
+                    let left = Math.abs(delta);
+                    const rows = DEMO_CHARGES.filter(c => c.transactionId === id);
+                    for (const row of delta < 0 ? [...rows].reverse() : rows) {
+                        if (left <= 0) break;
+                        const room = delta < 0 ? (row.paidAmount || 0) : Math.max(0, (row.total || 0) - (row.paidAmount || 0));
+                        const take = Math.min(left, room);
+                        row.paidAmount = (row.paidAmount || 0) + (delta < 0 ? -take : take);
+                        row.status = row.paidAmount >= (row.total || 0) - 0.001 ? 'Paid' : 'Unpaid';
+                        left -= take;
+                    }
+                    if (rows.length && delta > 0 && left > 0) return Promise.reject(new Error("Summa xizmat narxidan ko'p bo'lib qoladi — qarzi yo'q"));
+                    next.amount = Math.round(data.amount);
+                }
+                if (data.method) { next.type = data.method as Transaction['type']; next.methodLabel = data.label || null; }
+                DEMO_TRANSACTIONS[i] = next;
+                saveDemoData();
+                return demoDone({ ...next });
+            }
+            return fetchJson<Transaction>(`/transactions/${id}/edit`, { method: 'POST', body: JSON.stringify(data) });
         },
         voidPayment: (id: string, opts: { reason?: string; cancelLines?: boolean } = {}) => {
             if (isDemoMode()) {
@@ -4007,7 +4156,7 @@ export const api = {
             return fetchJson<Visit>('/visits', { method: 'POST', body: JSON.stringify(data) });
         },
         // Qabulga xizmat qo'shish — narx shu orqali kassaga tushadi
-        addProcedure: (visitId: string, data: { serviceId?: number; procedureName?: string; price?: number; discount?: number; notes?: string; doctorId?: string; doctorName?: string }) =>
+        addProcedure: (visitId: string, data: { serviceId?: number; procedureName?: string; price?: number; discount?: number; notes?: string; doctorId?: string; doctorName?: string; teeth?: number[] }) =>
             isDemoMode() ? (() => {
                 /* Qabulga xizmat qo'shilsa, hisob qatori ham paydo bo'ladi —
                    registraturadagi «Keldi» dan keyin kassada ish ko'rinishi
@@ -4015,6 +4164,10 @@ export const api = {
                 const svc = DEMO_SERVICES.find(x => Number(x.id) === Number(data.serviceId));
                 const visit = DEMO_VISITS.find(v => v.id === visitId);
                 const price = data.price ?? svc?.price ?? 0;
+                /* Stomatologiya: narx × tishlar soni, nomida raqamlar (server bilan bir xil) */
+                const teeth = [...new Set(data.teeth || [])].sort((a, b) => a - b);
+                const qty = Math.max(1, teeth.length);
+                const baseName = data.procedureName || svc?.name || 'Xizmat';
                 const row: VisitCharge = {
                     id: `demo-charge-${Date.now()}`,
                     clinicId: 'demo-clinic-1',
@@ -4023,11 +4176,11 @@ export const api = {
                     patientName: visit ? demoName(visit.patientId) : '',
                     source: 'Service',
                     sourceId: data.serviceId != null ? String(data.serviceId) : null,
-                    name: data.procedureName || svc?.name || 'Xizmat',
-                    quantity: 1,
+                    name: teeth.length ? `${baseName} (tish ${teeth.join(', ')})` : baseName,
+                    quantity: qty,
                     unitPrice: price,
                     discount: data.discount ?? 0,
-                    total: price - (data.discount ?? 0),
+                    total: price * qty - (data.discount ?? 0),
                     status: 'Unpaid',
                     paidAmount: 0,
                     paidAt: null,
@@ -5748,7 +5901,10 @@ export const api = {
                 /* Natija to'lovdan keyin — server bilan bir xil qoida
                    (402). Demoda ham shunday bo'lmasa, namoyishda
                    «to'lovsiz xulosa» ko'rsatib qo'yardik. */
-                if (data.conclusion !== undefined || data.findings !== undefined || data.status === 'Completed') {
+                /* Server bilan bir xil (2026-11-29): to'siq natijani BERISHGA —
+                   «Tayyor» qilish yoki tayyor xulosani o'zgartirish; qoralama ochiq */
+                if (data.status === 'Completed'
+                    || ((data.conclusion !== undefined || data.findings !== undefined) && DEMO_STUDIES[i].status === 'Completed')) {
                     const unpaid = DEMO_CHARGES.find(c => c.source === 'Study' && c.sourceId === id && c.status === 'Unpaid');
                     if (unpaid) {
                         return Promise.reject(Object.assign(
@@ -5758,11 +5914,10 @@ export const api = {
                     }
                 }
                 DEMO_STUDIES[i] = { ...DEMO_STUDIES[i], ...data } as DiagnosticStudy;
-                /* Xulosa yozilsa tekshiruv tugallangan hisoblanadi —
-                   ro'yxatdagi holat o'zi o'zgarishi kerak. */
-                if (data.conclusion || data.findings) {
-                    DEMO_STUDIES[i].status = data.status || 'Completed';
-                    DEMO_STUDIES[i].performedAt = DEMO_STUDIES[i].performedAt || demoNow();
+                /* Faqat «Tayyor» tugallaydi — «Saqlash» qoralama (ilgari demo
+                   matn saqlanishi bilan tekshiruvni tayyor qilib qo'yardi) */
+                if (data.status === 'Completed') {
+                    DEMO_STUDIES[i].performedAt = demoNow();
                     DEMO_STUDIES[i].performedByName = DEMO_STUDIES[i].performedByName || 'Demo Admin';
                 }
                 return demoDone(DEMO_STUDIES[i]);
@@ -5772,6 +5927,13 @@ export const api = {
         delete: (id: string) => {
             if (isDemoMode()) {
                 const i = DEMO_STUDIES.findIndex(s => s.id === id);
+                /* Server bilan bir xil: tayyor xulosa va puli olingan tekshiruv o'chmaydi */
+                if (i !== -1 && DEMO_STUDIES[i].status === 'Completed') {
+                    return Promise.reject(Object.assign(new Error("Tayyor xulosani o'chirib bo'lmaydi"), { status: 409 }));
+                }
+                if (DEMO_CHARGES.some(c => c.source === 'Study' && c.sourceId === id && (c.paidAmount || 0) > 0)) {
+                    return Promise.reject(Object.assign(new Error("To'langan tekshiruvni o'chirib bo'lmaydi — avval kassada qaytaring"), { status: 409 }));
+                }
                 if (i !== -1) DEMO_STUDIES.splice(i, 1);
                 for (let k = DEMO_CHARGES.length - 1; k >= 0; k--) {
                     if (DEMO_CHARGES[k].source === 'Study' && DEMO_CHARGES[k].sourceId === id
@@ -5924,6 +6086,18 @@ export const api = {
                     plan: data.plan ?? null,
                 };
                 DEMO_ROUNDS.push(round);
+                /* Server obxoddagi harorat/puls/bosimni harorat varag'iga ham yozadi
+                   (backend/multiprofile.ts) — demo ham shunday, aks holda grafik bo'sh qolardi */
+                const adm = DEMO_ADMISSIONS.find(a => a.id === id);
+                const vs = data.vitalSigns && typeof data.vitalSigns === 'object' ? data.vitalSigns : {};
+                const pairs: [string, any, string][] = [['Temp', vs.temperature, '°C'], ['Pulse', vs.pulse, ''], ['BpSys', vs.bpSys, ''], ['BpDia', vs.bpDia, '']];
+                pairs.forEach(([kind, raw, unit], i) => {
+                    const value = Number(String(raw ?? '').replace(',', '.'));
+                    if (adm && isFinite(value) && value > 0) DEMO_VITALS.push({
+                        id: `demo-vital-${Date.now()}-r${i}`, patientId: adm.patientId, admissionId: id,
+                        kind, value, unit, measuredAt: round.date,
+                    } as any);
+                });
                 return demoRead<InpatientRound>(round);
             }
             return fetchJson<InpatientRound>(`/admissions/${id}/rounds`, { method: 'POST', body: JSON.stringify(data) });
@@ -6065,7 +6239,7 @@ export const api = {
                 const rec = {
                     id: `demo-transfer-${Date.now()}`, admissionId: id,
                     fromBedId: from, toBedId: data.toBedId ?? null,
-                    reason: data.reason || '', at: new Date().toISOString(),
+                    reason: data.reason || '', at: new Date().toISOString(), movedAt: new Date().toISOString(),
                 };
                 DEMO_TRANSFERS.push(rec);
                 demoSyncBeds();
@@ -6184,7 +6358,10 @@ export const api = {
                 const rec = {
                     id: `demo-adm-give-${Date.now()}`, orderId,
                     at: new Date().toISOString(),
-                    note: data.note || data.skipReason || (data.status === 'Given' ? 'Berildi' : data.status || 'Berildi'),
+                    /* Holat saqlanadi — ilgari «Berilmadi» ham «berildi» bo'lib sanalardi */
+                    status: data.status || 'Given',
+                    skipReason: data.skipReason || null,
+                    note: data.note || data.skipReason || null,
                 };
                 DEMO_ADMINISTRATIONS.push(rec);
                 return demoRead<any>(rec);
@@ -6259,6 +6436,13 @@ export const api = {
         deleteBed: (bedId: string) => {
             if (isDemoMode()) {
                 const i = DEMO_BEDS.findIndex(x => x.id === bedId);
+                /* Server bilan bir xil: band yoki tarixi bor koyka o'chmaydi */
+                if (i !== -1 && DEMO_BEDS[i].status === 'Occupied') {
+                    return Promise.reject(Object.assign(new Error('Koyka band — bemor yotibdi'), { status: 409 }));
+                }
+                if (DEMO_ADMISSIONS.some((a: any) => a.bedId === bedId)) {
+                    return Promise.reject(Object.assign(new Error("Bu koykada bemor yotgan — tarixi saqlanishi uchun o'chirilmaydi. Ta'mirga chiqarib qo'ying."), { status: 409 }));
+                }
                 if (i !== -1) DEMO_BEDS.splice(i, 1);
                 return demoDone({ success: true as const });
             }
@@ -7011,7 +7195,7 @@ export const api = {
             if (isDemoMode()) {
                 const order = DEMO_LAB_ORDERS.find(o => o.id === id);
                 if (!order) return Promise.reject(new Error("Yo'llanma topilmadi."));
-                order.status = 'In-Progress' as LabOrder['status'];
+                order.status = 'Collected';   // server bilan bir xil (ilgari 'In-Progress' — bunday holat yo'q)
                 order.sampleCollectedAt = demoNow();
                 demoSampleCode(order);
                 saveDemoData();

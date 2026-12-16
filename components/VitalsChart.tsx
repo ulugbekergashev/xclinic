@@ -7,6 +7,16 @@
    "kechqurun ko'tarilib, ertalab tushadi" degan naqsh raqamlar ro'yxatidan
    ko'rinmaydi (GAP-ANALYSIS B51).
 
+   2026-11-29 (shifokor va hamshira maslahatchilari): oldingi grafikda o'q,
+   qiymat va kun yo'q edi — ikki nuqtali puls «tekis chiziq» bo'lib ko'rinardi.
+   Endi klassik harorat varag'i (004/u) kabi:
+     · harorat — asosiy chiziq, 36–40° shkala, 38° dan yuqori — isitma tasmasi,
+       37° — uzuq chiziq; har nuqtada qiymati;
+     · puls — ingichka ikkinchi chiziq (o'z shkalasida), oxirgi qiymati yozuvda;
+     · pastda kunlar;
+     · o'lchov 3 tadan kam bo'lsa — grafik emas, oddiy jadval (bo'sh grafik
+       «buzilgan» ko'rinardi).
+
    Nima uchun o'z SVG si, kutubxona emas: offline dastur, grafik kutubxonasi
    ~100 KB qo'shadi, bu yerda esa kerak bo'lgan narsa — ikki chiziq va nuqtalar.
    ───────────────────────────────────────────────────────────────────────────── */
@@ -21,124 +31,152 @@ interface Props {
     vitals: any[];
 }
 
-const SERIES = [
-    { kind: 'Temp', label: tr('ui.harorat'), color: '#D5281B', unit: '°C', min: 35, max: 41 },
-    { kind: 'Pulse', label: tr('inp.pulsePh'), color: '#005EB8', unit: 'urish/min', min: 40, max: 140 },
-];
+const TEMP = { min: 35.5, max: 40.5, color: '#D5281B' };
+const PULSE = { min: 40, max: 140, color: '#005EB8' };
+const TEMP_TICKS = [36, 37, 38, 39, 40];
+
+type Pt = { t: number; v: number; at: string };
+const hhmm = (iso: string) => {
+    const d = new Date(iso);
+    return isFinite(d.getTime()) ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '';
+};
 
 export const VitalsChart: React.FC<Props> = ({ vitals }) => {
     const { t } = useLanguage();
-    const data = useMemo(() => {
-        const out: Record<string, { t: number; v: number; at: string }[]> = {};
-        for (const s of SERIES) out[s.kind] = [];
+    const series = useMemo(() => {
+        const out: Record<string, Pt[]> = { Temp: [], Pulse: [], BpSys: [], BpDia: [] };
         for (const v of vitals) {
             if (!out[v.kind]) continue;
-            const t = new Date(v.measuredAt).getTime();
-            if (!isFinite(t)) continue;
-            out[v.kind].push({ t, v: Number(v.value), at: v.measuredAt });
+            const tm = new Date(v.measuredAt).getTime();
+            if (!isFinite(tm)) continue;
+            out[v.kind].push({ t: tm, v: Number(v.value), at: v.measuredAt });
         }
         for (const k of Object.keys(out)) out[k].sort((a, b) => a.t - b.t);
         return out;
     }, [vitals]);
 
-    const bounds = useMemo(() => {
-        const all = SERIES.flatMap(s => data[s.kind] || []);
-        if (all.length === 0) return null;
-        const from = Math.min(...all.map(p => p.t));
-        const to = Math.max(...all.map(p => p.t));
-        // Bitta o'lchov bo'lsa oraliq nol bo'ladi — nuqta o'rtada turadi
-        return { from, to, span: Math.max(1, to - from) };
-    }, [data]);
+    /* Bir vaqtdagi o'lchovlar bitta qatorda (jadval va bosim uchun) */
+    const rows = useMemo(() => {
+        const byTime = new Map<number, { at: string; temp?: number; pulse?: number; sys?: number; dia?: number }>();
+        const put = (k: 'temp' | 'pulse' | 'sys' | 'dia', p: Pt) => {
+            const key = Math.round(p.t / 60000);
+            const r = byTime.get(key) || { at: p.at };
+            r[k] = p.v; byTime.set(key, r);
+        };
+        series.Temp.forEach(p => put('temp', p));
+        series.Pulse.forEach(p => put('pulse', p));
+        series.BpSys.forEach(p => put('sys', p));
+        series.BpDia.forEach(p => put('dia', p));
+        return [...byTime.entries()].sort((a, b) => a[0] - b[0]).map(([, r]) => r);
+    }, [series]);
 
-    const bp = useMemo(() => {
-        const sys = vitals.filter(v => v.kind === 'BpSys').sort((a, b) => +new Date(a.measuredAt) - +new Date(b.measuredAt));
-        const dia = vitals.filter(v => v.kind === 'BpDia').sort((a, b) => +new Date(a.measuredAt) - +new Date(b.measuredAt));
-        return sys.map((s, i) => ({
-            at: s.measuredAt, sys: s.value, dia: dia[i]?.value ?? null,
-        })).slice(-6).reverse();
-    }, [vitals]);
-
-    if (!bounds) {
+    if (rows.length === 0) {
         return (
             <div className="text-center py-6 border border-dashed border-line rounded-lg">
                 <Activity className="w-6 h-6 mx-auto text-faint mb-1" />
-                <p className="text-xs text-faint">
-                    {t('vitalschart.olchov_yoq_obxodda_harorat')}
-                </p>
+                <p className="text-xs text-faint">{t('vitalschart.olchov_yoq_obxodda_harorat')}</p>
             </div>
         );
     }
 
-    // Grafik koordinatalari: 100x40 birlik, keyin viewBox cho'zadi
-    const W = 100, H = 40, PAD = 2;
-    const xOf = (t: number) => PAD + ((t - bounds.from) / bounds.span) * (W - PAD * 2);
+    const lineCount = series.Temp.length + series.Pulse.length;
+    /* Kam o'lchov — jadval: grafik bo'sh va «tekis» ko'rinardi */
+    if (series.Temp.length < 3 && series.Pulse.length < 3) {
+        return (
+            <div className="overflow-x-auto">
+                <table className="w-full text-sm" data-testid="vitals-table">
+                    <thead>
+                        <tr className="text-left text-[12px] text-muted">
+                            <th className="py-1.5 pr-3 font-medium">{t('ui.sana')}</th>
+                            <th className="py-1.5 pr-3 font-medium">{tr('ui.harorat')}</th>
+                            <th className="py-1.5 pr-3 font-medium">{tr('inp.pulsePh')}</th>
+                            <th className="py-1.5 font-medium">{t('vitals.bp')}</th>
+                        </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line-soft tabular-nums">
+                        {rows.slice(-6).reverse().map((r, i) => (
+                            <tr key={i}>
+                                <td className="py-1.5 pr-3 text-muted whitespace-nowrap">{formatDateShort(r.at)} {hhmm(r.at)}</td>
+                                <td className={`py-1.5 pr-3 font-semibold ${r.temp != null && r.temp >= 37.5 ? 'text-red-600 dark:text-red-400' : 'text-ink'}`}>
+                                    {r.temp != null ? `${r.temp}°` : '—'}
+                                </td>
+                                <td className="py-1.5 pr-3 text-ink">{r.pulse ?? '—'}</td>
+                                <td className="py-1.5 text-ink">{r.sys != null ? `${r.sys}${r.dia != null ? `/${r.dia}` : ''}` : '—'}</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        );
+    }
+
+    /* Grafik — foiz koordinatalari: chiziqlar SVG da, yozuvlar HTML da (cho'zilmasin) */
+    const all = [...series.Temp, ...series.Pulse];
+    const from = Math.min(...all.map(p => p.t));
+    const to = Math.max(...all.map(p => p.t));
+    const span = Math.max(1, to - from);
+    const X = (tm: number) => 4 + ((tm - from) / span) * 92;              // % (chetlarda joy)
+    const Yt = (v: number) => 100 - ((Math.max(TEMP.min, Math.min(TEMP.max, v)) - TEMP.min) / (TEMP.max - TEMP.min)) * 100;
+    const Yp = (v: number) => 100 - ((Math.max(PULSE.min, Math.min(PULSE.max, v)) - PULSE.min) / (PULSE.max - PULSE.min)) * 100;
+    const path = (pts: Pt[], y: (v: number) => number) => pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(2)},${y(p.v).toFixed(2)}`).join(' ');
+    const days = [...new Set(all.map(p => new Date(p.t).toDateString()))]
+        .map(d => { const tm = new Date(d).getTime(); return { tm: Math.max(from, tm), label: formatDateShort(new Date(d).toISOString()) }; });
+    const lastPulse = series.Pulse[series.Pulse.length - 1];
+    const lastBp = rows.filter(r => r.sys != null).slice(-1)[0];
 
     return (
-        <div>
-            {/* Tor ekranda gorizontal siljiydi — sahifa o'zi cho'zilmaydi */}
-            <div className="overflow-x-auto">
-                <div className="min-w-[420px]">
-                    <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-32" preserveAspectRatio="none">
-                        {/* Normal harorat chizig'i — ko'z uchun tayanch */}
-                        {(() => {
-                            const s = SERIES[0];
-                            const y = H - PAD - ((37 - s.min) / (s.max - s.min)) * (H - PAD * 2);
-                            return <line x1={0} y1={y} x2={W} y2={y} stroke="#768692" strokeWidth="0.2" strokeDasharray="1 1" />;
-                        })()}
-
-                        {SERIES.map(s => {
-                            const pts = data[s.kind] || [];
-                            if (pts.length === 0) return null;
-                            const yOf = (v: number) => {
-                                const clamped = Math.max(s.min, Math.min(s.max, v));
-                                return H - PAD - ((clamped - s.min) / (s.max - s.min)) * (H - PAD * 2);
-                            };
-                            const d = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${xOf(p.t).toFixed(2)},${yOf(p.v).toFixed(2)}`).join(' ');
-                            return (
-                                <g key={s.kind}>
-                                    <path d={d} fill="none" stroke={s.color} strokeWidth="0.6" vectorEffect="non-scaling-stroke" />
-                                    {pts.map((p, i) => (
-                                        <circle key={i} cx={xOf(p.t)} cy={yOf(p.v)} r="0.7" fill={s.color} />
-                                    ))}
-                                </g>
-                            );
-                        })}
-                    </svg>
+        <div data-testid="vitals-chart">
+            <div className="flex gap-2">
+                {/* Harorat shkalasi */}
+                <div className="relative w-8 h-40 shrink-0 text-[11px] text-muted tabular-nums">
+                    {TEMP_TICKS.map(v => (
+                        <span key={v} className="absolute right-0 -translate-y-1/2" style={{ top: `${Yt(v)}%` }}>{v}°</span>
+                    ))}
                 </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-4 mt-2">
-                {SERIES.map(s => {
-                    const pts = data[s.kind] || [];
-                    if (pts.length === 0) return null;
-                    const last = pts[pts.length - 1];
-                    return (
-                        <span key={s.kind} className="flex items-center gap-1.5 text-xs text-muted">
-                            <span className="w-3 h-0.5 rounded" style={{ backgroundColor: s.color }} />
-                            {s.label}: <b className="tabular-nums">{last.v}</b> {s.unit}
-                            <span className="text-faint">({pts.length} {t('ui.olchov')})</span>
-                        </span>
-                    );
-                })}
-            </div>
-
-            {bp.length > 0 && (
-                <div className="mt-3">
-                    <p className="text-[11px] font-bold uppercase tracking-wide text-muted mb-1">
-                        Qon bosimi
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                        {bp.map((b, i) => (
-                            <span key={i} className="px-2 py-0.5 rounded bg-elevated text-xs tabular-nums text-muted">
-                                {b.sys}{b.dia != null ? `/${b.dia}` : ''}
-                                <span className="text-faint ml-1">
-                                    {formatDateShort(b.at)}
-                                </span>
-                            </span>
+                <div className="relative flex-1 h-40 min-w-[360px] rounded-lg border border-line-soft">
+                    <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 w-full h-full">
+                        {/* 38° dan yuqori — isitma tasmasi */}
+                        <rect x="0" y="0" width="100" height={Yt(38)} fill="rgba(213,40,27,0.06)" />
+                        {TEMP_TICKS.map(v => (
+                            <line key={v} x1="0" x2="100" y1={Yt(v)} y2={Yt(v)} stroke={v === 37 ? '#768692' : 'rgba(118,134,146,0.18)'}
+                                strokeWidth={v === 37 ? 0.6 : 0.4} strokeDasharray={v === 37 ? '2 1.5' : undefined} vectorEffect="non-scaling-stroke" />
                         ))}
-                    </div>
+                        {series.Pulse.length > 1 && (
+                            <path d={path(series.Pulse, Yp)} fill="none" stroke={PULSE.color} strokeOpacity="0.55" strokeWidth="1.2" vectorEffect="non-scaling-stroke" />
+                        )}
+                        {series.Temp.length > 1 && (
+                            <path d={path(series.Temp, Yt)} fill="none" stroke={TEMP.color} strokeWidth="2" vectorEffect="non-scaling-stroke" />
+                        )}
+                    </svg>
+                    {/* Nuqtalar va qiymatlar — HTML da, cho'zilmaydi */}
+                    {series.Pulse.map((p, i) => (
+                        <span key={`p${i}`} className="absolute w-1.5 h-1.5 -ml-[3px] -mt-[3px] rounded-full" style={{ left: `${X(p.t)}%`, top: `${Yp(p.v)}%`, backgroundColor: PULSE.color, opacity: 0.6 }} />
+                    ))}
+                    {series.Temp.map((p, i) => (
+                        <span key={`t${i}`} className="absolute" style={{ left: `${X(p.t)}%`, top: `${Yt(p.v)}%` }}>
+                            <span className="absolute w-2.5 h-2.5 -ml-[5px] -mt-[5px] rounded-full ring-2 ring-surface" style={{ backgroundColor: TEMP.color }} />
+                            <span className={`absolute -translate-x-1/2 -mt-5 text-[11px] font-semibold tabular-nums whitespace-nowrap ${p.v >= 38 ? 'text-red-600 dark:text-red-400' : 'text-ink'}`}>{p.v}</span>
+                        </span>
+                    ))}
                 </div>
-            )}
+            </div>
+            {/* Kunlar */}
+            <div className="relative h-5 ml-10 min-w-[360px] text-[11px] text-muted">
+                {days.map((d, i) => (
+                    <span key={i} className="absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${X(d.tm)}%` }}>{d.label}</span>
+                ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1 text-xs text-muted">
+                <span className="flex items-center gap-1.5"><span className="w-3 h-0.5 rounded" style={{ backgroundColor: TEMP.color }} />{tr('ui.harorat')}</span>
+                {lastPulse && (
+                    <span className="flex items-center gap-1.5">
+                        <span className="w-3 h-0.5 rounded opacity-60" style={{ backgroundColor: PULSE.color }} />
+                        {tr('inp.pulsePh')}: <b className="tabular-nums text-ink">{lastPulse.v}</b>
+                    </span>
+                )}
+                {lastBp && <span>{t('vitals.bp')}: <b className="tabular-nums text-ink">{lastBp.sys}{lastBp.dia != null ? `/${lastBp.dia}` : ''}</b></span>}
+                <span className="text-faint">{lineCount} {t('ui.olchov')}</span>
+            </div>
         </div>
     );
 };

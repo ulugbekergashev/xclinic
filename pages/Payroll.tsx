@@ -362,8 +362,8 @@ export const Payroll: React.FC<Props> = ({ doctors = [], clinicId = '', addToast
 
             {/* ── Vedomost kartasi ─────────────────────────────────────────── */}
             {openRun && (
-                <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={() => setOpenRun(null)}>
-                    <div className="bg-surface rounded-xl w-full max-w-3xl max-h-[92vh] flex flex-col" onClick={e => e.stopPropagation()}>
+                <div className="fixed inset-0 bg-black/50 z-50 flex items-stretch sm:items-center justify-center p-0 sm:p-4" onClick={() => setOpenRun(null)}>
+                    <div className="bg-surface sm:rounded-xl w-full max-w-3xl h-[100dvh] sm:h-auto sm:max-h-[92vh] flex flex-col" onClick={e => e.stopPropagation()}>
                         <div className="p-5 border-b border-line flex flex-wrap items-center gap-3">
                             <div className="min-w-0">
                                 <h3 className="font-semibold text-ink">
@@ -385,7 +385,7 @@ export const Payroll: React.FC<Props> = ({ doctors = [], clinicId = '', addToast
                             </div>
                         </div>
 
-                        <div className="p-5 overflow-y-auto space-y-2">
+                        <div className="p-5 overflow-y-auto flex-1 space-y-2">
                             {openRun.status === 'Draft' && (
                                 <div className="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg mb-3">
                                     <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />

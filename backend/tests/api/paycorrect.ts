@@ -190,6 +190,37 @@ async function main() {
         `${r.status} ${JSON.stringify(r.data).slice(0, 120)}`);
     await api('PUT', `/clinics/${clinicId}/payment-types`, { on: [], custom: [] });
 
+    console.log("\n═══ 9. SUMMANI TUZATISH (DentaCRM'dagi kabi) ═══════════");
+    const c11 = await newCharge('Summa tuzatish', 100000);
+    const cashB = await expectedCash();
+    const tx11 = await pay(c11, 100000, 'Cash');
+    r = await api('POST', `/transactions/${tx11}/edit`, { amount: 80000, reason: 'kassir adashdi' });
+    let ch11 = await charge(c11);
+    ok("100 000 → 80 000: chek 80 000, qatorda 20 000 qarz", r.status === 200 && r.data?.amount === 80000
+        && Math.round(ch11?.paidAmount) === 80000 && ch11?.status === 'Unpaid', `${r.status} ${JSON.stringify(r.data).slice(0, 100)} paid=${ch11?.paidAmount}`);
+    ok('kutilgan naqd 80 000 ga o\'sdi (100 000 emas)', (await expectedCash()) - cashB === 80000, `${(await expectedCash()) - cashB}`);
+    r = await api('POST', `/transactions/${tx11}/edit`, { amount: 100000 });
+    ch11 = await charge(c11);
+    ok('qaytadan 100 000 — qator yana to\'langan', r.status === 200 && ch11?.status === 'Paid' && Math.round(ch11?.paidAmount) === 100000, `${r.status} ${ch11?.status}`);
+    r = await api('POST', `/transactions/${tx11}/edit`, { amount: 150000 });
+    ok("narxdan ko'p — 400 OVER_DUE, hech narsa o'zgarmaydi", r.status === 400 && r.data?.code === 'OVER_DUE'
+        && Math.round((await charge(c11))?.paidAmount) === 100000, `${r.status} ${r.data?.code}`);
+    r = await api('POST', `/transactions/${tx11}/edit`, { amount: 90000, method: 'Card', label: 'Humo terminal' });
+    ok('summa va usul birga', r.status === 200 && r.data?.amount === 90000 && r.data?.type === 'Card' && r.data?.methodLabel === 'Humo terminal',
+        `${r.status} ${JSON.stringify(r.data).slice(0, 120)}`);
+    ok("jurnalda «Edit» — eski → yangi", (await audit()).some((a: any) => a.action === 'Edit' && a.entityId === tx11 && /100 000 → 90 000/.test(a.summary)));
+    const adv = (await api('POST', '/payments/advance', { patientId, amount: 70000, method: 'Cash' })).data?.transaction;
+    const balA = (await api('GET', `/patients/${patientId}`)).data?.balance;
+    r = await api('POST', `/transactions/${adv?.id}/edit`, { amount: 50000 });
+    const balB = (await api('GET', `/patients/${patientId}`)).data?.balance;
+    ok('avans cheki 70 000 → 50 000 — avans 20 000 ga kamaydi', r.status === 200 && Math.round(balA - balB) === 20000, `${r.status} ${balA} → ${balB}`);
+    const c12 = await newCharge('Hamkasb summasi', 40000);
+    const tx12 = await pay(c12, 40000, 'Cash', recToken);
+    r = await api('POST', `/transactions/${tx12}/edit`, { amount: 10000 }, rec2Token);
+    ok("hamkasbining chekini summa bo'yicha ham tuzata olmaydi — 403", r.status === 403, `${r.status}`);
+    r = await api('POST', `/transactions/${tx12}/edit`, { amount: 30000 }, recToken);
+    ok("o'z chekini darhol tuzatadi", r.status === 200 && r.data?.amount === 30000, `${r.status}`);
+
     finish();
 }
 

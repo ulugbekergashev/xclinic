@@ -5,4 +5,7 @@ contextBridge.exposeInMainWorld('electron', {
     version: process.versions.electron,
     selectBackupFolder: () => ipcRenderer.invoke('select-backup-folder'),
     updateAppIcon: (pngBuffer: ArrayBuffer) => ipcRenderer.invoke('update-app-icon', pngBuffer),
+    /* Brauzer bufer API si oyna fokusiga bog'liq va jim xato qiladi —
+       mashina ID si shu yo'l bilan nusxalanadi (utils/copyText.ts). */
+    copyText: (text: string) => ipcRenderer.invoke('copy-text', text),
 });

@@ -152,7 +152,7 @@ test.describe('Demo: tugmalar ish bajaradi', () => {
 
         /* Oyna PARAMETRLAR bilan ochilishi kerak: ilgari `labResults.get`
            bo'sh `items` qaytarardi va ekranning butun ma'nosi yo'q edi. */
-        const fields = page.locator('input:visible');
+        const fields = page.locator('div.fixed.inset-0 tbody input');
         expect(await fields.count(), 'natija maydonlari bo\'lishi kerak').toBeGreaterThan(1);
 
         await fields.nth(1).fill('130');

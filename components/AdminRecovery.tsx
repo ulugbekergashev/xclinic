@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AlertCircle, ArrowLeft, Check, Copy, KeyRound, Lock } from 'lucide-react';
 import { Button } from './Common';
 import { api } from '../services/api';
+import { copyText } from '../utils/copyText';
 import { useLanguage } from '../context/LanguageContext';
 
 /* ADMIN PAROLINI TIKLASH — kirish oynasi ichida (2026-11-28).
@@ -21,21 +22,6 @@ const MIN_PASSWORD = 8;
 
 const fieldClass =
   'block w-full rounded-lg border border-line bg-surface px-3 py-2.5 text-sm placeholder-faint focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent transition-shadow';
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
-  } catch { /* pastdagi usul */ }
-  const ta = document.createElement('textarea');
-  ta.value = text;
-  ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
-  document.body.appendChild(ta);
-  ta.select();
-  let ok = false;
-  try { ok = document.execCommand('copy'); } catch { ok = false; }
-  ta.remove();
-  return ok;
-}
 
 export const AdminRecovery: React.FC<Props> = ({ onDone, onBack }) => {
   const { t } = useLanguage();

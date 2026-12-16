@@ -8,6 +8,7 @@ import { useLanguage, fill } from '../../context/LanguageContext';
 import { formatNumber } from '../../utils/format';
 import { pickableDoctors } from '../DoctorPicker';
 import { ChipButton, PickerBox, inputCls } from './sheetParts';
+import { ToothPicker } from './ToothPicker';
 
 /* Varaqdagi «+» ostida ochiladigan tanlovlar: tahlil, tekshiruv, boshqa
    shifokor, dori, xizmat. Har biri o'z maydonlarini o'zi ushlaydi va tayyor
@@ -406,16 +407,25 @@ const PriceTiles: React.FC<{
     );
 };
 
-/** Xizmat — bitta bosishda qo'shiladi */
+/** Xizmat — bitta bosishda qo'shiladi. Stomatologiyada (`perTooth`)
+ *  avval tish xaritasi: narx tishlar soniga ko'payadi. */
 export const ServicePicker: React.FC<{
-    services: Service[]; busy: boolean; onAdd: (serviceId: number) => void;
-}> = ({ services, busy, onAdd }) => {
+    services: Service[]; busy: boolean; onAdd: (serviceId: number, teeth?: number[]) => void;
+    perTooth?: boolean;
+}> = ({ services, busy, onAdd, perTooth }) => {
     const { t } = useLanguage();
+    const [toothFor, setToothFor] = useState<Service | null>(null);
     return (
         <PickerBox title={t('visit.addService')}>
             {services.length === 0
                 ? <p className="text-sm text-muted">{t('visit.svcEmpty')}</p>
-                : <PriceTiles services={services} busy={busy} onPick={s => { if (s.id !== undefined) onAdd(s.id); }} />}
+                : toothFor
+                    ? <ToothPicker service={toothFor} busy={busy} onCancel={() => setToothFor(null)}
+                        onAdd={teeth => { if (toothFor.id !== undefined) onAdd(toothFor.id, teeth); setToothFor(null); }} />
+                    : <PriceTiles services={services} busy={busy} onPick={s => {
+                        if (s.id === undefined) return;
+                        if (perTooth) setToothFor(s); else onAdd(s.id);
+                    }} />}
         </PickerBox>
     );
 };

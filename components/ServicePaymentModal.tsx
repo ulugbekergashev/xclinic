@@ -6,8 +6,12 @@ import { api } from '../services/api';
 import { useLanguage } from '../context/LanguageContext';
 import { formatMoney } from '../utils/format';
 import { getPaymentMethodLabel, clinicPaymentTypes } from '../utils/paymentMethods';
-import { PayMethodPanel, PayState, EMPTY_PAY, discountOf, partsOf, PayPart } from './payment/PayMethodPanel';
-import { distributeDiscount, maxLineDiscount } from '../shared/paymentTypes';
+import { PaymentBox, PayFooter } from './payment/PaymentBox';
+import { PaymentFixModal } from './finance/PaymentFixModal';
+import { Transaction } from '../types';
+import { distributeDiscount, maxLineDiscount, BoxState, EMPTY_BOX, computeBox } from '../shared/paymentTypes';
+
+type PayPart = { method: string; label: string; amount: number };
 import { validatePatient } from '../shared/validation';
 import { fmtDateTime, PrintClinic } from '../utils/printDocument';
 import { printReceipt, printReceiptA4, receiptA4Labels } from '../utils/printReceipt';
@@ -102,6 +106,10 @@ type PaidReceipt = {
     discount: number;
     /** Usullar bo'yicha (naqd + karta) */
     parts: PayPart[];
+    /** Qolgan qarz (qisman to'lov) */
+    left: number;
+    /** Yozilgan cheklar — chek ekranidan «Tuzatish» uchun */
+    txs: Transaction[];
     number: string;
     at: Date;
 };
@@ -122,11 +130,13 @@ export const ServicePaymentModal: React.FC<Props> = ({
     const target = patient || picked;
 
     const [lines, setLines] = useState<Line[]>([]);
-    const [pay, setPay] = useState<PayState>(EMPTY_PAY);
+    const [pay, setPay] = useState<BoxState>(EMPTY_BOX);
     const types = useMemo(() => clinicPaymentTypes(clinic), [clinic]);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
     const [receipt, setReceipt] = useState<PaidReceipt | null>(null);
+    /* Chek ekranidan «Tuzatish» (DentaCRM'dagi kabi — xato darhol shu yerda ko'rinadi) */
+    const [fixing, setFixing] = useState<Transaction | null>(null);
 
     /* Tanlangan bemorning hozirgi qarzi — oynada ogohlantirish uchun */
     const [debt, setDebt] = useState(0);
@@ -178,7 +188,7 @@ export const ServicePaymentModal: React.FC<Props> = ({
         setLines([]); setError(''); setReceipt(null);
         /* Usul ham: oldingi bemor karta bilan to'lagan bo'lsa, keyingisi
            jimgina «Karta» bo'lib ketmasin — kassa kitobi usul bo'yicha yig'adi. */
-        setPay(EMPTY_PAY);
+        setPay(EMPTY_BOX);
         createdRef.current = {}; setCreatedCount(0);
     };
 
@@ -192,9 +202,10 @@ export const ServicePaymentModal: React.FC<Props> = ({
     const total = useMemo(() => lines.reduce((s, l) => s + l.price * l.qty, 0), [lines]);
     /* Chegirmadan keyingi summa va usullar bo'yicha qismlar */
     const maxDiscount = useMemo(() => maxLineDiscount(lines.map(l => ({ gross: l.price * l.qty })), discountLimit), [lines, discountLimit]);
-    const discount = discountOf(total, pay.discount, discountLimit, maxDiscount);
-    const net = total - discount;
-    const parts = useMemo(() => partsOf(net, pay, types), [net, pay, types]);
+    /* Yagona to'lov bloki hisobi (chegirma → to'lanayotgan ↔ qarz → usullar) */
+    const box = useMemo(() => computeBox(total, pay, types, discountLimit, maxDiscount, target?.balance || 0),
+        [total, pay, types, discountLimit, maxDiscount, target?.balance]);
+    const { discount, net, parts } = box;
     /* Chegirma qatorlarga — har qator o'z chegarasida va kamida 1 so'm (server shuni
        tekshiradi). Taqsimlab bo'lmasa — null va to'lov tugmasi o'chadi: qatorlar
        yaratilib, keyin rad etilib, oyna qulflanib qolmasin (sharh, 2026-11-28). */
@@ -275,6 +286,7 @@ export const ServicePaymentModal: React.FC<Props> = ({
                 ...(r.parts.length > 1
                     ? r.parts.map(p => ({ label: p.label, value: `${formatMoney(p.amount)} ${t('ui.som')}` }))
                     : [{ label: t('ui.tolov_usuli'), value: r.parts[0]?.label || getPaymentMethodLabel(r.method) }]),
+                ...(r.left > 0 ? [{ label: t('cpay.leftLabel'), value: `${formatMoney(r.left)} ${t('ui.som')}` }] : []),
             ],
             footer: t('receiptmodal.thanks'),
         };
@@ -328,6 +340,7 @@ export const ServicePaymentModal: React.FC<Props> = ({
                   turib to'lamoqchi, ya'ni summa to'liq. */
             const paid: any = await api.payments.pay({
                 chargeIds: ids,
+                amount: box.paid,
                 method: parts[0]?.method || 'Cash',
                 methodLabel: parts[0]?.label || null,
                 ...(parts.length > 1 ? { payments: parts.map(p => ({ method: p.method, amount: p.amount, label: p.label })) } : {}),
@@ -337,7 +350,8 @@ export const ServicePaymentModal: React.FC<Props> = ({
             /* 3) Oyna YOPILMAYDI — chek shu yerda. Raqam kassa jurnalidagi
                   bilan bir xil ko'rinishda (`ReceiptModal`). */
             const done: PaidReceipt = {
-                patientName, lines, total: net, method: parts[0]?.method || 'Cash', discount, parts,
+                patientName, lines, total: box.paid, method: parts[0]?.method || 'Cash', discount, parts, left: box.debt,
+                txs: (paid?.transactions || (paid?.transaction ? [paid.transaction] : [])) as Transaction[],
                 number: String(paid?.transaction?.id || ids[0]).slice(0, 6).toUpperCase(),
                 at: new Date(),
             };
@@ -393,18 +407,27 @@ export const ServicePaymentModal: React.FC<Props> = ({
                         </Button>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
+                        {receipt.txs.map(tx => (
+                            <Button key={tx.id} variant="secondary" onClick={() => setFixing(tx)} className="col-span-2">
+                                {t('fix.button')}{receipt.txs.length > 1 ? ` · ${tx.methodLabel || getPaymentMethodLabel(tx.type)} ${formatMoney(tx.amount)}` : ''}
+                            </Button>
+                        ))}
                         <Button variant="secondary" onClick={resetForm}>
                             <Plus className="w-4 h-4" /> {t('payment.another')}
                         </Button>
                         <Button variant="secondary" onClick={onClose}>{t('common.close')}</Button>
                     </div>
                 </div>
+                <PaymentFixModal tx={fixing} clinic={clinic} onClose={() => setFixing(null)}
+                    onChanged={() => { onDone?.(); setFixing(null); onClose(); }} />
             </Modal>
         );
     }
 
     /* Bitta shart: xizmat tanlangan. Bemor ixtiyoriy. */
-    const canSubmit = lines.length > 0 && net > 0 && !!lineDisc;
+    /* Qisman to'lovda qarz qoladi — faqat bemor ko'rsatilgan bo'lsa (bemorsiz qarz hech kimniki emas) */
+    const debtNeedsPatient = box.debt > 0 && !target && !isNewPatient;
+    const canSubmit = lines.length > 0 && net > 0 && !!lineDisc && !box.problem && !debtNeedsPatient;
 
     return (
         <Modal isOpen={isOpen} onClose={closeIfIdle} title={t('payment.title')} className="max-w-2xl">
@@ -459,15 +482,18 @@ export const ServicePaymentModal: React.FC<Props> = ({
                 )}
 
                 {/* ── To'lov usuli, bo'lib to'lash, chegirma, qaytim ───── */}
-                <PayMethodPanel
-                    types={types}
-                    value={pay}
-                    onChange={setPay}
-                    gross={total}
-                    discountLimit={discountLimit}
-                    maxDiscount={maxDiscount}
-                    disabled={locked || saving}
-                />
+                {lines.length > 0 && (
+                    <PaymentBox
+                        types={types}
+                        value={pay}
+                        onChange={setPay}
+                        result={box}
+                        gross={total}
+                        discountLimit={discountLimit}
+                        balance={target?.balance || 0}
+                        disabled={locked || saving}
+                    />
+                )}
 
                 {/* ── Bemor: IXTIYORIY, sukut bo'yicha yopiq ───────────────
                     Xizmat va to'lovdan KEYIN turadi: ukolga kelgan odam uchun
@@ -521,30 +547,10 @@ export const ServicePaymentModal: React.FC<Props> = ({
                     {locked && error && (
                         <p className="mb-2 text-xs text-muted">{t('payment.retryPaysOnly')}</p>
                     )}
-                    <div className="flex items-center gap-3">
-                        <div className="min-w-0 flex-1">
-                            <p className="text-xs font-semibold text-muted">
-                                {t('payment.total')}
-                                {discount > 0 && <span className="ml-1.5 line-through text-faint tabular-nums">{formatMoney(total)}</span>}
-                            </p>
-                            <p data-testid="pay-net" className={`text-2xl font-black tabular-nums leading-tight ${net > 0 ? 'text-primary' : 'text-faint'}`}>
-                                {formatMoney(net)}
-                            </p>
-                            {/* Qaysi usul bilan — tugma yonida ham ko'rinsin («500 000 — Karta») */}
-                            {net > 0 && (
-                                <p className="text-[13px] font-semibold text-ink truncate">
-                                    {parts.map(p => parts.length > 1 ? `${p.label} ${formatMoney(p.amount)}` : p.label).join(' + ')}
-                                </p>
-                            )}
-                        </div>
-                        <Button variant="secondary" onClick={closeIfIdle} disabled={saving}>
-                            {t('common.cancel')}
-                        </Button>
-                        <Button onClick={() => submit()} disabled={saving || !canSubmit} className="h-12 px-6 text-base">
-                            {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Wallet className="w-5 h-5" />}
-                            {t('payment.accept')}
-                        </Button>
-                    </div>
+                    {debtNeedsPatient && <p className="mb-2 text-xs font-medium text-amber-700 dark:text-amber-400">{t('pay.debtNeedsPatient')}</p>}
+                    <PayFooter result={box} gross={total} busy={saving} canSubmit={canSubmit}
+                        onCancel={closeIfIdle} onSubmit={() => submit()}
+                        icon={saving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Wallet className="w-5 h-5" />} />
                 </div>
             </div>
         </Modal>

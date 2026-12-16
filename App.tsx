@@ -1560,20 +1560,24 @@ const sinceDate = (n: number) => formatDateToISO(new Date(Date.now() - n * 86400
           ═══════════════════════════════════════════════════════════════ */}
 
       {/* ─── TELEFON: yuqori qator ──────────────────────────────── */}
-      <div className="lg:hidden sticky top-0 z-30 flex items-center justify-between px-4 h-16 bg-canvas/90 backdrop-blur-xl border-b border-line">
-        <LogoWordmark size="sm" />
-        <button
-          onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-          className="p-2 -mr-2 text-muted hover:text-ink rounded-xl hover:bg-elevated transition-colors"
-          aria-label={t('common.menu')}
-        >
-          {isSidebarOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-        </button>
+      {/* TELEFONDA SAHIFA NOMI (2026-12-16). Ilgari bu qatorda faqat logotip
+          va ☰ turardi: 64px joy ketib, qaysi sahifada turganingiz
+          ko'rinmasdi (Bemorlar, Laboratoriya, Kassada sarlavha yo'q), ☰ esa
+          pastki «Barchasi» bilan AYNAN bir xil menyuni ochardi. Endi —
+          kichik logotip + sahifa nomi + klinika nomi; menyu faqat pastda. */}
+      <div className="lg:hidden sticky top-0 z-30 flex items-center gap-3 px-4 h-14 bg-canvas/90 backdrop-blur-xl border-b border-line pt-safe-area-inset-top box-content">
+        <Logo className="w-8 h-8 shrink-0" />
+        <div className="min-w-0 flex-1 leading-tight">
+          <p className="text-[17px] font-bold tracking-tight text-ink truncate">
+            {t(getPageLabelKey(location.pathname, userRole))}
+          </p>
+          <p className="text-[11px] font-medium text-faint truncate">{currentClinic?.name || 'XClinic'}</p>
+        </div>
       </div>
 
       {/* ─── TELEFON: chekka menyu ──────────────────────────────── */}
       <aside className={`lg:hidden fixed inset-y-0 left-0 z-50 w-72 bg-rail border-r border-line transform transition-transform duration-300 ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
-        <div className="flex flex-col h-full pb-16">
+        <div className="flex flex-col h-full pb-safe-area-inset-bottom">
           <div className="h-16 flex items-center px-5 border-b border-line">
             <LogoWordmark size="sm" />
             <button onClick={() => setIsSidebarOpen(false)} className="ml-auto p-2 text-faint hover:text-ink hover:bg-elevated rounded-xl transition-colors">
@@ -2151,6 +2155,7 @@ const sinceDate = (n: number) => formatDateToISO(new Date(Date.now() - n * 86400
                   doctors={doctors}
                   currentUserName={userName}
                   currentClinic={currentClinic}
+                  userRole={userRole}
                 />
               )} />
 
@@ -2179,6 +2184,8 @@ const sinceDate = (n: number) => formatDateToISO(new Date(Date.now() - n * 86400
                   departments={departments}
                   currentUserName={userName}
                   currentClinic={currentClinic}
+                  userRole={userRole}
+                  defaultDoctorId={userRole === UserRole.DOCTOR ? doctorId : undefined}
                   onExpensesChanged={refreshExpenses}
                   defaultDoctorName={(() => {
                     if (userRole !== UserRole.DOCTOR) return undefined;
@@ -2306,7 +2313,9 @@ const sinceDate = (n: number) => formatDateToISO(new Date(Date.now() - n * 86400
 
       {isSidebarOpen && (
         <div
-          className="fixed inset-0 bg-black/50 z-30 lg:hidden"
+          /* z-45: pastki menyu (z-40) ham qoraysin — ilgari «Barchasi»
+             ochiq menyu yonida yorug' turib qolardi */
+          className="fixed inset-0 bg-black/50 z-[45] lg:hidden"
           onClick={() => setIsSidebarOpen(false)}
         />
       )}

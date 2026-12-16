@@ -31,34 +31,32 @@ test("Demo: Sozlamalarda «Humo terminal» yoqiladi, kassada chegirma va ikki us
     await go(page, '/finance');
     await page.getByRole('button', { name: /^To'lov qo'shish$/ }).click();
     const modal = page.getByRole('dialog');
+    /* Avval xizmat — keyin to'lov bloki chiqadi */
+    await modal.getByRole('button', { name: /\d[\d\s]*$/ }).first().click();
     const methods = modal.getByRole('group', { name: 'Qanday olindi' });
     await expect(methods.getByRole('button', { name: 'Humo terminal' })).toBeVisible();
-
-    await modal.getByRole('button', { name: /\d[\d\s]*$/ }).first().click();
     const gross = Number((await modal.getByTestId('pay-net').innerText()).replace(/\D/g, ''));
     expect(gross).toBeGreaterThan(20_000);
 
-    /* Chegirma 10% */
-    await modal.getByRole('button', { name: /^Chegirma$/ }).click();
-    await modal.getByTestId('pay-discount').getByRole('button', { name: '10%' }).click();
+    /* Chegirma 10% — DentaCRM'dagi kabi doim ko'rinib turadi (Foiz / Summa) */
+    await modal.getByRole('button', { name: '10%' }).click();
     const net = Math.round(gross * 0.9);
     await expect(modal.getByTestId('pay-net')).toHaveText(new RegExp(String(net).replace(/\B(?=(\d{3})+(?!\d))/g, '\\s?')));
 
     /* Asosiy — Humo, ikkinchisi — Naqd 10 000 */
     await methods.getByRole('button', { name: 'Humo terminal' }).click();
     await expect(methods.getByRole('button', { name: 'Humo terminal' })).toHaveAttribute('aria-pressed', 'true');
-    await modal.getByRole('button', { name: /Boshqa usul bilan/ }).click();
-    const split = modal.getByTestId('pay-split');
-    await split.getByRole('button', { name: 'Naqd' }).click();
-    await split.getByRole('textbox', { name: 'Ikkinchi usul summasi' }).fill('10000');
-    await expect(split).toContainText('Humo terminal');
+    await modal.getByRole('button', { name: /Boshqa usul qo'shish/ }).click();
+    await modal.getByRole('combobox', { name: 'Ikkinchi usul' }).selectOption({ label: 'Naqd' });
+    await modal.getByRole('textbox', { name: 'Ikkinchi usul summasi' }).fill('10000');
+    await expect(modal).toContainText(/Humo terminal: [\d\s]+ \+ Naqd: 10\s?000/);
 
     /* Naqd qismi uchun «Berdi» — qaytim */
     await modal.getByRole('textbox', { name: 'Berdi' }).fill('20000');
     await expect(modal.getByText('Qaytim')).toBeVisible();
     await expect(modal.getByRole('status').filter({ hasText: 'Qaytim' })).toContainText(/10\s?000/);
 
-    await modal.getByRole('button', { name: /^To'lovni qabul qilish$/ }).click();
+    await modal.getByRole('button', { name: /^(To'lovni|\d[\d\s]*) qabul qilish$/ }).click();
     await expect(modal.getByText("To'lov qabul qilindi")).toBeVisible({ timeout: 15_000 });
     await expect(modal).toContainText('Humo terminal + Naqd');
     await page.keyboard.press('Escape');

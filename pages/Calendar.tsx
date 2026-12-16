@@ -18,6 +18,7 @@ import { useNavigate } from 'react-router-dom';
 import { permsFor } from '../utils/accessControl';
 import { useLanguage, fill } from '../context/LanguageContext';
 import { CalendarMonth } from '../components/CalendarMonth';
+import { useMedia } from '../hooks/useMedia';
 import { monthLabel, dayLabel, weekLabel } from '../utils/calendarLabels';
 import { gridHours, isClosedAppt, layoutLanes, startMinutes } from '../utils/calendarLayout';
 
@@ -307,6 +308,21 @@ export const Calendar: React.FC<CalendarProps> = ({
     if (isClosedAppt(a) || !periodKeys.has(dayKey(a.date))) continue;
     countByDoctor.set(a.doctorId, (countByDoctor.get(a.doctorId) || 0) + 1);
   }
+
+  /* TELEFONDA — BITTA SHIFOKOR (2026-12-16). «Hammasi» da har shifokor
+     ustuni ~200px bo'lib, ikkinchisi ekrandan chiqib ketardi va yozuvlar
+     «Rustam…» bo'lib kesilardi. Endi telefonda sukut bo'yicha kunning eng
+     band shifokori tanlanadi — ustun butun kenglikda. Boshqasi yoki
+     «Hammasi» — chiplardan, tanlov shu sessiyada saqlanadi. */
+  const phoneCal = useMedia(PHONE_QUERY);
+  const userPickedDoctor = useRef(false);
+  const busiestId = allActive.length > 1
+    ? [...allActive].sort((a, b) => (countByDoctor.get(b.id) || 0) - (countByDoctor.get(a.id) || 0))[0].id
+    : null;
+  useEffect(() => {
+    if (!phoneCal || isDoctor || userPickedDoctor.current || !busiestId || view === 'month') return;
+    setDoctorFilter(busiestId);
+  }, [phoneCal, isDoctor, busiestId, view]);
   /* Kunning sig'imi — ko'rinayotgan shifokorlar ish vaqti yig'indisi (daqiqa) */
   const capacityMin = activeDoctors.reduce((sum, d) =>
     sum + Math.max(1, (d.endHour ?? currentClinic?.endHour ?? 20) - (d.startHour ?? currentClinic?.startHour ?? 8)) * 60, 0);
@@ -546,7 +562,7 @@ export const Calendar: React.FC<CalendarProps> = ({
           counts={countByDoctor}
           label={t('cal.side.doctors')}
           allLabel={t('ui.hammasi')}
-          onChange={setDoctorFilter}
+          onChange={(id) => { userPickedDoctor.current = true; setDoctorFilter(id); }}
         />
       )}
 

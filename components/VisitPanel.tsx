@@ -34,6 +34,7 @@ import {
 import { useTreatmentBundles, BundleButtons, BundleBar } from './visit/TreatmentBundles';
 import { FollowUpPicker } from './visit/FollowUpPicker';
 import { checkDrugAllergy, type AllergyLike } from '../shared/allergyMatch';
+import { isDentalDepartment } from '../shared/teeth';
 
 /* ─────────────────────────────────────────────────────────────────────────────
    QABUL VARAG'I — bemor kartasining o'ng ustuni.
@@ -442,8 +443,8 @@ export const VisitPanel: React.FC<Props> = ({
         }),
     }), t('visit.rxSaved'));
 
-    const addService = (serviceId: number) => guard(
-        () => api.visits.addProcedure(visit!.id, { serviceId }),
+    const addService = (serviceId: number, teeth?: number[]) => guard(
+        () => api.visits.addProcedure(visit!.id, { serviceId, ...(teeth?.length ? { teeth } : {}) }),
         t('visit.serviceAdded'), true,
     );
 
@@ -1077,7 +1078,7 @@ export const VisitPanel: React.FC<Props> = ({
             <Modal isOpen={!!panelShown && !isDone} onClose={() => setPanel(null)}
                 title={orderKinds.find(k => k.id === panelShown)?.label || t('visit.addTitle')} className="max-w-2xl">
                 {panelShown === 'rx' && <RxForm key={rxPrefill?.key || 0} initial={rxPrefill?.items} meds={meds} recent={recentRx} busy={busy} onSave={writePrescription} allergies={allergies} />}
-                {panelShown === 'service' && <ServicePicker services={deptServices} busy={busy} onAdd={addService} />}
+                {panelShown === 'service' && <ServicePicker services={deptServices} busy={busy} onAdd={addService} perTooth={isDentalDepartment(visitDeptName)} />}
                 {panelShown === 'lab' && <LabPicker tests={labTests} busy={busy} onSend={sendToLab} />}
                 {panelShown === 'study' && <StudyPicker services={ownStudies} more={otherStudies} busy={busy} onSend={sendToDiagnostics} />}
                 {panelShown === 'consult' && (

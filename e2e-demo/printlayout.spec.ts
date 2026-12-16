@@ -76,7 +76,7 @@ test("Demo: to'lovdan keyin chek yonida «A4» — o'sha ma'lumot A4 varaqda", a
     await page.getByRole('button', { name: /^To'lov qo'shish$/ }).click();
     const modal = page.getByRole('dialog');
     await modal.getByRole('button', { name: /\d[\d\s]*$/ }).first().click();
-    await modal.getByRole('button', { name: /^To'lovni qabul qilish$/ }).click();
+    await modal.getByRole('button', { name: /^(To'lovni|\d[\d\s]*) qabul qilish$/ }).click();
     await expect(modal.getByText("To'lov qabul qilindi")).toBeVisible({ timeout: 15_000 });
 
     const popup = page.waitForEvent('popup');

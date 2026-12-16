@@ -518,6 +518,10 @@ body {
 .pb-safe-area-inset-bottom {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
+/* Telefon yuqori qatori — «chelka» (notch) ostida qolmasin */
+.pt-safe-area-inset-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
 
 /* Ochilish animatsiyalari (dropdown/menyular) */
 .animate-in {
@@ -573,22 +577,29 @@ body {
 
    FAQAT SENSORLI qurilmada: sichqoncha bilan ishlaganda 44px maydon
    qo'shni tugmalar bilan kesishib, noto'g'ri bosishga olib kelishi mumkin. */
-@media (pointer: coarse) {
-  button, [role="button"], a[href] {
-    position: relative;
-  }
+/* `@layer base` ichida — SHART. Qatlamsiz qoida Tailwind'ning
+   `absolute`/`fixed`/`sticky` sinflarini bosib ketardi: telefonda
+   kalendar bloklari (`role="button"`, `absolute`) oddiy oqimga tushib,
+   to'rning TAGIDA chiqardi (2026-12-16). Qatlamda esa sinf yutadi,
+   `relative` faqat joylashuvi berilmagan tugmalarga qo'llanadi. */
+@layer base {
+  @media (pointer: coarse) {
+    button, [role="button"], a[href] {
+      position: relative;
+    }
 
-  button::after,
-  [role="button"]::after {
-    content: "";
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    min-width: 44px;
-    min-height: 44px;
-    /* Faqat bosish uchun — ko'rinmaydi va o'lchamga ta'sir qilmaydi */
-    pointer-events: auto;
+    button::after,
+    [role="button"]::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      min-width: 44px;
+      min-height: 44px;
+      /* Faqat bosish uchun — ko'rinmaydi va o'lchamga ta'sir qilmaydi */
+      pointer-events: auto;
+    }
   }
 }
 

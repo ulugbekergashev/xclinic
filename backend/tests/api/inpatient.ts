@@ -99,8 +99,36 @@ async function main() {
 
     await bedDaysOnDischarge(token);
     await manualCharges(token);
+    await deleteBeds(token, ward.data.id, beds[0].id);
 
     finish();
+}
+
+/* ORTIQCHA KOYKANI O'CHIRISH (2026-12-13, klinika: «koykalarni o'chirib
+   bo'lmayapti»). Oynada tugma yo'q edi, server esa faqat rahbarga
+   ruxsat berardi. Endi registrator ham o'chiradi, lekin bemor yotgan
+   koyka (tarixi bor) baribir o'chmaydi. */
+async function deleteBeds(token: string, wardId: string, usedBedId: string) {
+    console.log("\n═══ 8. ORTIQCHA KOYKANI O'CHIRISH ═══");
+    const tag = String(Date.now()).slice(-6);
+    const recUser = `inprec${tag}`;
+    await call('POST', '/receptionists', { firstName: 'Koyka', lastName: `Reg${tag}`, phone: uniquePhone(), username: recUser, password: 'testpass123' }, token);
+    const recToken = (await call('POST', '/auth/login', { username: recUser, password: 'testpass123' })).data?.token;
+    ok('registrator kirdi', !!recToken);
+    if (!recToken) return;
+
+    const added = await call('POST', `/wards/${wardId}/beds`, {}, recToken);
+    ok("registrator koyka qo'shdi", added.status === 200 && !!added.data?.id, `status ${added.status}`);
+    if (!added.data?.id) return;
+    const del = await call('DELETE', `/beds/${added.data.id}`, undefined, recToken);
+    ok("registrator yangi koykani o'chirdi", del.status === 200, `status ${del.status}: ${JSON.stringify(del.data).slice(0, 120)}`);
+    const wards = (await call('GET', '/wards', undefined, token)).data || [];
+    const w = wards.find((x: any) => x.id === wardId);
+    ok("koyka ro'yxatdan ketdi", !!w && !(w.beds || []).some((b: any) => b.id === added.data.id));
+
+    const kept = await call('DELETE', `/beds/${usedBedId}`, undefined, recToken);
+    ok("bemor yotgan koyka o'chmaydi (409)", kept.status === 409 && kept.data?.code === 'BED_HAS_HISTORY',
+        `status ${kept.status}: ${JSON.stringify(kept.data).slice(0, 120)}`);
 }
 
 /* HISOBGA QO'LDA QATOR — nom va summa (`POST /admissions/:id/charges`).

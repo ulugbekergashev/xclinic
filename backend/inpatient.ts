@@ -872,18 +872,23 @@ export function registerInpatientRoutes(app: express.Express, deps: Deps) {
         }));
     });
 
+    /* Registrator ham o'chira oladi (2026-12-13, klinika: «koykalarni
+       o'chirib bo'lmayapti»): koyka qo'shish uning ishi edi, ortiqchasini
+       olib tashlash esa faqat rahbarda — oynada tugma ham yo'q edi.
+       Tarixi bor koyka baribir o'chmaydi, shuning uchun bu xavfsiz. */
     route('delete', '/api/beds/:id', async (req, res, clinicId) => {
-        if (!hasRole(req, 'CLINIC_ADMIN')) return res.status(403).json({ error: "Ruxsat yo'q" });
+        if (!hasRole(req, 'RECEPTIONIST', 'CLINIC_ADMIN')) return res.status(403).json({ error: "Ruxsat yo'q" });
         const bed = await prisma.bed.findUnique({
             where: { id: req.params.id },
             include: { ward: true, admissions: { select: { id: true } } },
         });
         if (!bed || bed.ward?.clinicId !== clinicId) return res.status(404).json({ error: 'Koyka topilmadi' });
+        if (bed.status === 'Occupied') return res.status(409).json({ error: 'Koyka band — bemor yotibdi' });
         /* Tarixi bor koyka O'CHIRILMAYDI: yotqizish yozuvlari unga
            bog'langan va ular yo'qolib ketardi. Bunday koyka BLOKLANADI. */
         if (bed.admissions.length) {
             return res.status(409).json({
-                error: "Bu koykada yotqizish tarixi bor — o'chirib bo'lmaydi, bloklang",
+                error: "Bu koykada bemor yotgan — tarixi saqlanishi uchun o'chirilmaydi. Ta'mirga chiqarib qo'ying.",
                 code: 'BED_HAS_HISTORY',
             });
         }

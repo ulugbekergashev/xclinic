@@ -83,27 +83,70 @@ export const DoctorRatesEditor: React.FC<Props> = ({
         } finally { setBusy(false); }
     };
 
+    /* BO'LIM FOIZI — har bo'lim alohida qator (klinika so'rovi 2026-12-16).
+       Ilgari buning uchun «qator qo'shish» → «Barcha xizmatlar» + bo'lim
+       terish kerak edi va klinika bu imkoniyatni topa olmadi. Qator —
+       o'sha `DoctorServiceRate` (xizmatsiz, bo'limli, shifokor roli);
+       katak bo'shatilsa qator o'chadi va umumiy foiz ishlaydi. */
+    const isDeptRow = (r: Row) => !r.serviceId && !!r.departmentId && r.role === 'Doctor';
+    const activeDepts = departments.filter(d => d.isActive);
+    const deptPercent = (depId: string) => rows.find(r => isDeptRow(r) && r.departmentId === depId)?.percent ?? '';
+    const setDeptPercent = (depId: string, value: string) => setRows(rs => {
+        const idx = rs.findIndex(r => isDeptRow(r) && r.departmentId === depId);
+        if (value === '') return rs.filter((_, j) => j !== idx);
+        if (idx >= 0) return rs.map((r, j) => j === idx ? { ...r, percent: value } : r);
+        return [...rs, { serviceId: '', departmentId: depId, percent: value, role: 'Doctor' }];
+    });
+    const extraRows = rows.map((r, i) => ({ r, i })).filter(({ r }) => !isDeptRow(r));
+    /* Bo'sh bo'lim katagida ko'rinadigan foiz — hisob AYNAN shuni oladi:
+       umumiy stavka qatori bo'lsa o'sha, bo'lmasa kartadagi foiz. */
+    const generalRow = rows.find(r => !r.serviceId && !r.departmentId && r.role === 'Doctor' && r.percent !== '');
+    const deptFallback = generalRow ? generalRow.percent : fallbackPercent != null ? String(fallbackPercent) : '0';
+
     return (
         <div className="space-y-3">
-            <div className="p-3 rounded-lg bg-canvas/40 border border-line">
-                <p className="text-xs text-muted">
-                    {t('doctorrateseditor.stavka_aniqroqdan_umumiyga_qarab')}
-                    {fallbackPercent != null ? ` (${fallbackPercent}%)` : ''}.
-                    Ya'ni bu jadval bo'sh bo'lsa, hisob avvalgidek ishlaydi.
-                </p>
-            </div>
-
             {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+
+            {!loading && activeDepts.length > 0 && (
+                <div>
+                    <h4 className="text-sm font-semibold text-ink">{t('doctorrateseditor.deptTitle')}</h4>
+                    <p className="text-xs text-muted mt-0.5 mb-2">
+                        {t('doctorrateseditor.deptHint')} ({deptFallback}%).
+                    </p>
+                    <div className="rounded-lg border border-line divide-y divide-line">
+                        {activeDepts.map(d => (
+                            <label key={d.id} className="flex items-center gap-3 px-3 py-2">
+                                <span className="flex-1 min-w-0 truncate text-sm text-ink">{d.name}</span>
+                                <span className="relative w-24 shrink-0">
+                                    <input type="number" min={0} max={100} inputMode="decimal"
+                                        aria-label={`${d.name} — %`}
+                                        value={deptPercent(d.id)}
+                                        placeholder={deptFallback}
+                                        onChange={e => setDeptPercent(d.id, e.target.value)}
+                                        className={inputCls + ' w-full text-right pr-7'} />
+                                    <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-sm text-faint">%</span>
+                                </span>
+                            </label>
+                        ))}
+                    </div>
+                </div>
+            )}
+
+            <div>
+                <h4 className="text-sm font-semibold text-ink">{t('doctorrateseditor.serviceTitle')}</h4>
+                <p className="text-xs text-muted mt-0.5">{t('doctorrateseditor.stavka_aniqroqdan_umumiyga_qarab')}
+                    {fallbackPercent != null ? ` (${fallbackPercent}%)` : ''}.</p>
+            </div>
 
             {loading ? (
                 <p className="text-sm text-faint py-6 text-center">{t('ui.yuklanmoqda')}</p>
-            ) : rows.length === 0 ? (
-                <p className="text-sm text-faint py-6 text-center">
+            ) : extraRows.length === 0 ? (
+                <p className="text-sm text-faint py-3 text-center">
                     {t('doctorrateseditor.stavka_yoq_kartadagi_umumiy')}
                 </p>
             ) : (
                 <div className="space-y-2">
-                    {rows.map((r, i) => (
+                    {extraRows.map(({ r, i }) => (
                         <div key={i} className="flex flex-wrap items-center gap-2">
                             <select value={r.serviceId}
                                 onChange={e => setRows(rs => rs.map((x, j) => j === i ? { ...x, serviceId: e.target.value } : x))}

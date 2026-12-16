@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useMedia, PHONE_MEDIA } from '../hooks/useMedia';
 import { Check, ChevronDown } from 'lucide-react';
 import { Card } from './Common';
 import { useLanguage, fill } from '../context/LanguageContext';
@@ -56,6 +57,7 @@ const num = (v: number) => Math.round(v).toLocaleString('uz-UZ').replace(/,/g, '
 
 export const PayQueue: React.FC<Props> = ({ groups, totals, drawer, olderDue = 0, olderGroups: allOlder = [], onPay, bare = false, query = '' }) => {
     const { t } = useLanguage();
+    const isPhone = useMedia(PHONE_MEDIA);
     /* Eski qarzlar ro'yxati sukut bo'yicha yopiq — bugungi navbat ko'zdan
        tushib qolmasin (DentaCRM: ikkinchi darajali blok soni bilan yopiq). */
     const [showOlderState, setShowOlder] = useState(false);
@@ -78,12 +80,17 @@ export const PayQueue: React.FC<Props> = ({ groups, totals, drawer, olderDue = 0
             </span>
             <span className="min-w-0 flex-1 flex flex-col leading-snug">
                 <span className="text-sm font-bold text-ink truncate">{g.patientName}</span>
-                <span className="text-xs text-muted truncate">{g.items.map(i => i.name).join(' · ')}</span>
+                {/* Telefonda summa ism ostida — o'ngda tursa ism «Rustam Xol…»
+                    bo'lib kesilardi */}
+                <span className="text-xs text-muted truncate">
+                    {isPhone && <><b className="text-sm font-black text-ink tabular-nums">{num(g.due)}</b><span className="text-faint"> · </span></>}
+                    {g.items.map(i => i.name).join(' · ')}
+                </span>
                 {g.state === 'waiting' && (
                     <span className="text-[11px] font-bold text-red-600 dark:text-red-400">{t('pay.queue.leaving')}</span>
                 )}
             </span>
-            <span className="shrink-0 text-base font-black tabular-nums text-ink whitespace-nowrap">{num(g.due)}</span>
+            {!isPhone && <span className="shrink-0 text-base font-black tabular-nums text-ink whitespace-nowrap">{num(g.due)}</span>}
             <button type="button" onClick={() => onPay(g)}
                 aria-label={`${t('finance.cash.pay')}: ${g.patientName}, ${num(g.due)} ${t('ui.som')}`}
                 className="shrink-0 h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold transition-colors active:scale-[0.98]">

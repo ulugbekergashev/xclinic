@@ -334,7 +334,7 @@ async function anomalyLines(prisma: any, clinicId: string, day: string): Promise
 /** «🔁 To'lov tuzatishlari: 3 — bekor qilingan 2, usul o'zgargan 1 (naqd → naqdsiz 1)» */
 export async function correctionLine(prisma: any, clinicId: string, day: string): Promise<string | null> {
     const rows = await prisma.cashAuditLog.findMany({
-        where: { clinicId, date: day, action: { in: ['Void', 'Method'] } },
+        where: { clinicId, date: day, action: { in: ['Void', 'Method', 'Edit'] } },
         select: { action: true, summary: true },
     });
     if (!rows.length) return null;

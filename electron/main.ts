@@ -1,4 +1,4 @@
-import { app, BrowserWindow, shell, dialog, ipcMain, session } from 'electron';
+import { app, BrowserWindow, shell, dialog, ipcMain, session, clipboard } from 'electron';
 import path from 'path';
 import { spawn, ChildProcess } from 'child_process';
 import http from 'http';
@@ -735,6 +735,12 @@ app.whenReady().then(async () => {
             return null;
         }
         return result.filePaths[0];
+    });
+
+    ipcMain.handle('copy-text', (_event, text: unknown) => {
+        if (typeof text !== 'string' || text.length > 10_000) return false;
+        clipboard.writeText(text);
+        return clipboard.readText() === text;
     });
 
     ipcMain.handle('update-app-icon', async (_event, pngBuffer: Uint8Array) => {

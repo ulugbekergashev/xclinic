@@ -992,11 +992,12 @@ export const Settings: React.FC<SettingsProps> = ({
 
    return (
       <div className="space-y-6 animate-fade-in">
-         <h1 className="text-2xl font-bold text-ink">{t('settings.title')}</h1>
+         <h1 className="hidden lg:block text-2xl font-bold text-ink">{t('settings.title')}</h1>
 
          <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
-            {/* Sidebar Tabs */}
-            <Card className="col-span-1 h-fit p-2">
+            {/* Sidebar Tabs — telefonda yonga suriladigan bitta qator (2026-12-16):
+                ilgari 8 qatorlik ro'yxat birinchi ekranni to'liq egallardi */}
+            <Card className="col-span-1 h-fit p-2 max-lg:p-1.5 max-lg:flex max-lg:gap-1 max-lg:overflow-x-auto max-lg:[scrollbar-width:none]">
                {[
                   { id: 'general', name: t('settings.tabs.general'), icon: User },
                   { id: 'services', name: t('settings.tabs.services'), icon: DollarSign },
@@ -1034,7 +1035,7 @@ export const Settings: React.FC<SettingsProps> = ({
                   <button
                      key={item.id}
                      onClick={() => setActiveTab(item.id as any)}
-                     className={`w-full flex items-center gap-3 px-4 py-3 text-sm font-medium rounded-md transition-colors 
+                     className={`w-full max-lg:w-auto max-lg:shrink-0 whitespace-nowrap flex items-center gap-3 max-lg:gap-2 px-4 max-lg:px-3 py-3 max-lg:py-2 text-sm font-medium rounded-md transition-colors 
                    ${activeTab === item.id
                            ? 'bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300'
                            : 'text-muted hover:bg-elevated'
@@ -2007,7 +2008,7 @@ export const Settings: React.FC<SettingsProps> = ({
                         {deptList.length > 0 && (
                            <div className="mb-4 pb-4 border-b border-line">
                               <p className="text-xs font-bold text-faint uppercase tracking-wider mb-2">{t('settings.bolimlar')}</p>
-                              <div className="space-y-1">
+                              <div className="space-y-1 max-lg:space-y-0 max-lg:flex max-lg:gap-1 max-lg:overflow-x-auto max-lg:[scrollbar-width:none] max-lg:[&>*]:w-auto max-lg:[&>*]:shrink-0 max-lg:[&>*]:whitespace-nowrap">
                                  <button
                                     onClick={() => setSelectedDept(null)}
                                     className={`w-full text-left px-3 py-2 rounded-md text-sm font-medium transition-colors ${!selectedDept ? 'bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300' : 'text-muted hover:bg-elevated'}`}>
@@ -2026,7 +2027,7 @@ export const Settings: React.FC<SettingsProps> = ({
                            </div>
                         )}
 
-                        <div className="space-y-1">
+                        <div className="space-y-1 max-lg:space-y-0 max-lg:flex max-lg:gap-1 max-lg:overflow-x-auto max-lg:[scrollbar-width:none] max-lg:[&>*]:w-auto max-lg:[&>*]:shrink-0 max-lg:[&>*]:whitespace-nowrap">
                            <button
                               onClick={() => setSelectedCategory(null)}
                               className={`w-full text-left px-3 py-2 rounded-md text-sm font-medium transition-colors ${!selectedCategory ? 'bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300' : 'text-muted hover:bg-elevated'}`}
@@ -2051,8 +2052,8 @@ export const Settings: React.FC<SettingsProps> = ({
 
                      {/* Services List */}
                      <div className="lg:col-span-3 space-y-6">
-                        <Card className="p-6">
-                           <div className="flex justify-between items-center mb-6">
+                        <Card className="p-4 sm:p-6">
+                           <div className="flex justify-between items-center gap-3 mb-6">
                               <div>
                                  <h2 className="text-lg font-medium text-ink">{t('settings.services.title')}</h2>
                                  <p className="text-sm text-muted">{t('settings.services.subtitle')}</p>
@@ -2065,7 +2066,7 @@ export const Settings: React.FC<SettingsProps> = ({
                                  <thead className="bg-elevated">
                                     <tr>
                                        <th className="px-4 py-3 font-medium text-muted">{t('settings.services.thName')}</th>
-                                       <th className="px-4 py-3 font-medium text-muted">{t('ui.bolim')}</th>
+                                       <th className="hidden sm:table-cell px-4 py-3 font-medium text-muted">{t('ui.bolim')}</th>
                                        <th className="px-4 py-3 font-medium text-muted">{t('settings.services.thPrice')}</th>
                                        <th className="px-4 py-3 font-medium text-muted text-right">{t('settings.services.thAction')}</th>
                                     </tr>
@@ -2077,11 +2078,11 @@ export const Settings: React.FC<SettingsProps> = ({
                                        .map((s) => (
                                           <tr key={s.id ?? s.name} className="bg-surface hover:bg-elevated">
                                              <td className="px-4 py-3 text-ink font-medium">{s.name}</td>
-                                             <td className="px-4 py-3 text-muted">
+                                             <td className="hidden sm:table-cell px-4 py-3 text-muted">
                                                 {deptList.find((d: any) => d.id === (s as any).departmentId)?.name
                                                    || <span className="text-faint">{t('settings.bolimsiz')}</span>}
                                              </td>
-                                             <td className="px-4 py-3 text-muted">{formatMoney(s.price)} UZS</td>
+                                             <td className="px-4 py-3 text-muted whitespace-nowrap tabular-nums">{formatMoney(s.price)} UZS</td>
                                              <td className="px-4 py-3 text-right">
                                                 <div className="flex items-center justify-end gap-1">
                                                    <button

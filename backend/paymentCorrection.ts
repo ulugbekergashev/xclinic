@@ -207,6 +207,120 @@ export function registerPaymentCorrectionRoutes(app: any, deps: Deps) {
         res.json(updated);
     });
 
+    // ── 1b. To'lovni tuzatish: SUMMA va/yoki USUL (DentaCRM'dagi kabi, 2026-11-29) ──
+    /* Egasi: «to'lov qilgandan keyin edit ham yo'q». DentaCRM'da kassa qatori va
+       bemor to'lovlarida «To'lovni tuzatish» — summa va usul bitta oynada.
+
+       Summa xizmat qatorlariga bog'langan chekda ham o'zgaradi:
+         · kamaysa — farq shu chekning qatorlaridan (oxirgisidan) qaytariladi,
+           qator to'lanmagan qismga ega bo'ladi (qarz);
+         · ko'paysa — farq shu qatorlarning qolgan qarziga qo'shiladi; qarzdan
+           ko'p bo'lsa — rad (OVER_DUE).
+       «Avansdan» cheki — bemor avansiga ta'sir qiladi; avans to'ldirish cheki —
+       avansni o'zgartiradi (sarflangan bo'lsa — rad). Hammasi bitta tranzaksiyada. */
+    handle('/api/transactions/:id/edit', async (req, res, clinicId) => {
+        const tx0 = await loadTx(req.params.id, clinicId);
+        const wantAmount = req.body?.amount === undefined || req.body?.amount === null ? null : Math.round(Number(req.body.amount));
+        const wantMethod = req.body?.method ? String(req.body.method) : null;
+        if (wantAmount !== null && !(Number.isFinite(wantAmount) && wantAmount > 0)) {
+            throw new Refusal(400, "Summa musbat bo'lishi shart", 'BAD_AMOUNT');
+        }
+        if (wantMethod && !(SWAPPABLE_METHODS as readonly string[]).includes(wantMethod)) {
+            throw new Refusal(400, "To'lov usuli noto'g'ri", 'BAD_METHOD');
+        }
+        if (wantMethod && wantMethod !== tx0.type && !(SWAPPABLE_METHODS as readonly string[]).includes(tx0.type)) {
+            throw new Refusal(409, "«Avansdan» to'lovning usulini o'zgartirib bo'lmaydi", 'BALANCE_METHOD');
+        }
+        const label = wantMethod ? cleanMethodLabel(req.body?.label) : (tx0.methodLabel ?? null);
+        const amountChanges = wantAmount !== null && Math.abs(wantAmount - tx0.amount) >= EPS;
+        const methodChanges = !!wantMethod && (wantMethod !== tx0.type || (label || null) !== (tx0.methodLabel || null));
+        if (!amountChanges && !methodChanges) return res.json(tx0);
+        const { owner } = await gate(req, tx0, 'payEdit');
+        const reason = reasonOf(req.body?.reason);
+
+        const updated = await prisma.$transaction(async (db: any) => {
+            const tx = await db.transaction.findUnique({ where: { id: tx0.id } });
+            if (!tx || tx.status !== 'Paid' || tx.amount !== tx0.amount || tx.type !== tx0.type) {
+                throw new Refusal(409, "Chek oradan o'zgardi — ro'yxatni yangilang", 'TX_CHANGED');
+            }
+            if (amountChanges) {
+                const delta = Math.round((wantAmount! - tx.amount) * 100) / 100;
+                const parts = await db.chargePayment.findMany({ where: { transactionId: tx.id, kind: 'Payment' }, orderBy: { createdAt: 'asc' } });
+                if (parts.length) {
+                    let left = Math.abs(delta);
+                    const order = delta < 0 ? [...parts].reverse() : parts;
+                    for (const part of order) {
+                        if (left < EPS) break;
+                        const c = await db.visitCharge.findUnique({ where: { id: part.chargeId } });
+                        if (!c) continue;
+                        const paid = c.paidAmount || 0;
+                        const take = delta < 0
+                            ? Math.min(left, part.amount, paid)
+                            : Math.min(left, Math.max(0, (c.total || 0) - paid));
+                        if (take < EPS) continue;
+                        const newPaid = Math.round((paid + (delta < 0 ? -take : take)) * 100) / 100;
+                        const status = c.status === 'Cancelled' ? 'Cancelled' : newPaid >= c.total - 0.001 ? 'Paid' : 'Unpaid';
+                        const upd = await db.visitCharge.updateMany({
+                            where: { id: c.id, paidAmount: c.paidAmount },
+                            data: { paidAmount: newPaid, status, ...(status === 'Paid' ? { paidAt: c.paidAt || new Date() } : { paidAt: null }) },
+                        });
+                        if (upd.count === 0) throw new Refusal(409, "Qator oradan o'zgardi — qayta urinib ko'ring", 'CHARGE_CHANGED');
+                        const nextPart = Math.round((part.amount + (delta < 0 ? -take : take)) * 100) / 100;
+                        if (nextPart < EPS) await db.chargePayment.delete({ where: { id: part.id } });
+                        else await db.chargePayment.update({ where: { id: part.id }, data: { amount: nextPart } });
+                        left = Math.round((left - take) * 100) / 100;
+                    }
+                    if (left >= EPS) {
+                        throw new Refusal(400, delta > 0
+                            ? "Summa xizmat narxidan ko'p bo'lib qoladi — qarzi yo'q"
+                            : "Summani kamaytirib bo'lmadi — qatordan pul qaytarilgan", delta > 0 ? 'OVER_DUE' : 'CANT_REDUCE');
+                    }
+                }
+                if (tx.patientId) {
+                    if (tx.type === 'Balance') {
+                        if (delta > 0) {
+                            const dec = await db.patient.updateMany({ where: { id: tx.patientId, balance: { gte: delta - EPS } }, data: { balance: { decrement: delta } } });
+                            if (dec.count === 0) throw new Refusal(409, 'Avans yetmaydi', 'BALANCE_SHORT');
+                        } else {
+                            await db.patient.update({ where: { id: tx.patientId }, data: { balance: { increment: -delta } } });
+                        }
+                    } else if (tx.service === 'Avans') {
+                        if (delta < 0) {
+                            const dec = await db.patient.updateMany({ where: { id: tx.patientId, balance: { gte: -delta - EPS } }, data: { balance: { decrement: -delta } } });
+                            if (dec.count === 0) throw new Refusal(409, "Avans allaqachon ishlatilgan — kamaytirib bo'lmaydi", 'ADVANCE_SPENT');
+                        } else {
+                            await db.patient.update({ where: { id: tx.patientId }, data: { balance: { increment: delta } } });
+                        }
+                    }
+                }
+            }
+            return db.transaction.update({
+                where: { id: tx.id },
+                data: {
+                    ...(amountChanges ? { amount: wantAmount } : {}),
+                    ...(methodChanges ? { type: wantMethod, methodLabel: label } : {}),
+                },
+            });
+        }, { timeout: 15000, maxWait: 10000 });
+
+        const who = oneLine(req.user?.name) || 'xodim';
+        const changes = [
+            amountChanges ? `${money(tx0.amount)} → ${money(wantAmount!)} so'm` : '',
+            methodChanges ? `${tx0.methodLabel || methodUz(tx0.type)} → ${label || methodUz(wantMethod!)}` : '',
+        ].filter(Boolean).join(', ');
+        await writeCashAudit({
+            clinicId, date: tx0.date, action: 'Edit', entityType: 'Transaction', entityId: tx0.id,
+            summary: `${tx0.patientName}: ${changes}` + (reason ? ` · sabab: ${reason}` : ''),
+            user: req.user,
+        });
+        const suspicious = (amountChanges && wantAmount! < tx0.amount) || (methodChanges && tx0.type === 'Cash' && wantMethod !== 'Cash');
+        if (!owner && suspicious) {
+            void alertOwner(clinicId, `⚠️ To'lov tuzatildi: ${changes}\n${oneLine(tx0.patientName)} · ${tx0.date}\nKim: ${who}${reason ? `\nSabab: ${reason}` : ''}`);
+        }
+        emitEvent(clinicId, 'charge.changed', { id: tx0.id });
+        res.json(updated);
+    });
+
     // ── 2. Bekor qilish ────────────────────────────────────────────────────
     handle('/api/transactions/:id/void', async (req, res, clinicId) => {
         const tx0 = await loadTx(req.params.id, clinicId);

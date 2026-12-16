@@ -28,7 +28,7 @@ test("Demo: bemorsiz — xizmat bosiladi va to'lov qabul qilinadi", async ({ pag
     await expect(modal.getByPlaceholder(/Ism, telefon yoki karta/)).toHaveCount(0);
 
     await modal.getByRole('button', { name: /\d[\d\s]*$/ }).first().click();
-    await modal.getByRole('button', { name: /^To'lovni qabul qilish$/ }).click();
+    await modal.getByRole('button', { name: /^(To'lovni|\d[\d\s]*) qabul qilish$/ }).click();
     await expect(modal.getByText("To'lov qabul qilindi")).toBeVisible({ timeout: 15_000 });
 
     const popup = page.waitForEvent('popup');
@@ -52,7 +52,7 @@ test('Demo: «Bugun» dan yangi bemorga to\'lov va chek', async ({ page }) => {
 
     /* Birinchi xizmat tugmasi — demo prayslistidagi har qanday xizmat */
     await modal.getByRole('button', { name: /\d[\d\s]*$/ }).first().click();
-    await modal.getByRole('button', { name: /^To'lovni qabul qilish$/ }).click();
+    await modal.getByRole('button', { name: /^(To'lovni|\d[\d\s]*) qabul qilish$/ }).click();
     await expect(modal.getByText("To'lov qabul qilindi")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText(/Demo rejimda saqlab bo'lmaydi/)).toHaveCount(0);
 
@@ -105,7 +105,7 @@ test("Demo: chiqarish oynasida summa ko'rinadi va shu yerda to'lanadi", async ({
     await expect(bill.getByText('Koyka')).toBeVisible();
 
     /* Kassadagi o'sha to'lov oynasi (Moliya rejasi 9) */
-    await bill.getByRole('button', { name: /^To'lovni qabul qilish$/ }).click();
+    await bill.getByRole('button', { name: /^(To'lovni|\d[\d\s]*) qabul qilish$/ }).click();
     const pay = page.getByRole('dialog', { name: /To'lov — Aziza Rahimova/ });
     await expect(pay).toBeVisible();
     await pay.getByRole('button', { name: /qabul qilish$/ }).click();
@@ -113,7 +113,7 @@ test("Demo: chiqarish oynasida summa ko'rinadi va shu yerda to'lanadi", async ({
     await pay.getByRole('button', { name: /^Yopish$/ }).last().click();
     await expect(bill.getByText(/qabul qilindi/)).toBeVisible({ timeout: 15_000 });
     await expect(bill.getByText(/^0 so'm$/)).toBeVisible();
-    await expect(bill.getByRole('button', { name: /^To'lovni qabul qilish$/ })).toHaveCount(0);
+    await expect(bill.getByRole('button', { name: /^(To'lovni|\d[\d\s]*) qabul qilish$/ })).toHaveCount(0);
 
     const popup = page.waitForEvent('popup');
     await bill.getByRole('button', { name: /^Hisob cheki$/ }).click();

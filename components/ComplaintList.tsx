@@ -16,6 +16,7 @@ import { formatUzPhone } from '../shared/validation';
 import { formatDate } from '../utils/format';
 import { toast } from '../services/toast';
 import { Modal, Button } from './Common';
+import { usePhoneFold, FoldButton } from './PhoneFold';
 
 interface Props {
     onOpenPatient: (patientId: string) => void;
@@ -30,6 +31,7 @@ export function ComplaintList({ onOpenPatient }: Props) {
     const [closing, setClosing] = useState<ComplaintRow | null>(null);
     const [note, setNote] = useState('');
     const [busy, setBusy] = useState(false);
+    const fold = usePhoneFold();
 
     const load = useCallback(async () => {
         try { setData(await api.complaints.list()); } catch { setData(null); }
@@ -76,6 +78,8 @@ export function ComplaintList({ onOpenPatient }: Props) {
                         <span className="text-faint">· {fill(t('cmp.ratings'), stats.ratingCount)}</span>
                     </span>
                 )}
+                {fold.isPhone && <FoldButton open={fold.open} count={stats.open} onToggle={fold.toggle} />}
+                {!fold.folded && (
                 <div role="tablist" className="flex items-center gap-1 bg-elevated p-1 rounded-xl">
                     {(['open', 'resolved'] as const).map(k => (
                         <button key={k} type="button" role="tab" aria-selected={filter === k} onClick={() => setFilter(k)}
@@ -84,9 +88,10 @@ export function ComplaintList({ onOpenPatient }: Props) {
                         </button>
                     ))}
                 </div>
+                )}
             </div>
 
-            {shown.length === 0 ? (
+            {fold.folded ? null : shown.length === 0 ? (
                 <p className="mt-3 text-sm text-muted">{filter === 'open' ? t('cmp.noneOpen') : t('cmp.noneResolved')}</p>
             ) : (
                 <ul className="mt-3 space-y-2.5">

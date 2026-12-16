@@ -216,6 +216,36 @@ async function main() {
 
         r = await call('POST', `/lab-orders/${order.id}/verify`);
         ok('kirmagan foydalanuvchi — 401/403', r.status === 401 || r.status === 403, `${r.status}`);
+
+        console.log("\n═══ 5. LABORANT RO'YXATI, CHALA TAHLIL, O'CHIRISH (2026-11-29) ═══");
+        /* Yo'llanma hech qaysi laborantga biriktirilmagan — ilgari laborant
+           uni ko'rmasdi va proba navbati doim bo'sh edi */
+        const two = (await api('POST', '/lab-tests', {
+            name: `Ikki ko'rsatkich ${tag}`, code: `IK${tag}`, sampleType: 'Qon', price: 0,
+            parameters: [{ name: 'Glyukoza', unit: 'mmol/l', refLow: 3.9, refHigh: 6.1 }, { name: 'Xolesterin', unit: 'mmol/l', refHigh: 5.2 }],
+        })).data;
+        const o3 = (await api('POST', '/lab-orders', { patientId: p?.id, patientName: `Kod${tag} Probirka`, doctorName: 'Dr. Sinov', testIds: [two?.id] })).data;
+        const techList: any[] = (await call('GET', '/lab-orders', undefined, techToken)).data || [];
+        ok('laborant biriktirilmagan yo\'llanmani ko\'radi', techList.some(x => x.id === o3?.id), `${techList.length} ta`);
+        await api('POST', `/lab-orders/${o3.id}/collect`);
+        const sheet3 = (await api('GET', `/lab-orders/${o3.id}/results`)).data;
+        const prm = sheet3?.items?.[0]?.parameters || [];
+        const itemId = sheet3?.items?.[0]?.id;
+        const put3 = (vals: string[]) => call('POST', `/lab-orders/${o3.id}/results`, {
+            results: prm.map((x: any, i: number) => ({ orderItemId: itemId, parameterId: x.parameterId, value: vals[i] })).filter((_: any, i: number) => vals[i] !== undefined),
+            force: true,
+        }, techToken);
+        r = await put3(['5.0']);
+        let st = db.prepare('SELECT status, completedAt FROM LabOrder WHERE id = ?').get(o3.id);
+        ok('bitta ko\'rsatkich — yo\'llanma hali tayyor EMAS', r.status === 200 && st?.status !== 'Completed', `${r.status} ${JSON.stringify(st)}`);
+        r = await put3(['5.0', '4.8']);
+        st = db.prepare('SELECT status, completedAt FROM LabOrder WHERE id = ?').get(o3.id);
+        ok('hamma ko\'rsatkich — tayyor', st?.status === 'Completed' && !!st?.completedAt, JSON.stringify(st));
+        r = await put3(['']);
+        st = db.prepare('SELECT status, completedAt FROM LabOrder WHERE id = ?').get(o3.id);
+        const left = db.prepare('SELECT COUNT(*) AS n FROM LabResult WHERE orderItemId = ?').get(itemId);
+        ok('bo\'sh qiymat natijani o\'chiradi', r.status === 200 && left?.n === 1, `${r.status} ${JSON.stringify(left)}`);
+        ok('o\'chirilgach yo\'llanma yana ishlanmoqda', st?.status === 'Collected' && st?.completedAt === null, JSON.stringify(st));
     } finally {
         db.prepare('UPDATE Clinic SET botToken = ?, labResultAutoSend = ?, labVerifyRequired = ?, labLabelSize = ?, labLabelAuto = ?, accessControl = ? WHERE id = ?')
             .run(orig.botToken, orig.labResultAutoSend, orig.labVerifyRequired, orig.labLabelSize, orig.labLabelAuto, orig.accessControl, clinicId);

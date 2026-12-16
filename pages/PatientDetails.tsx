@@ -788,8 +788,9 @@ export const PatientDetails: React.FC<PatientDetailsProps> = ({
                   className="inline-flex items-center gap-1.5 font-semibold text-muted hover:text-ink">
                   <ArrowLeft className="w-4 h-4" aria-hidden="true" /> {t('nav.patients')}
                </button>
-               <ChevronRight className="w-4 h-4 text-faint" aria-hidden="true" />
-               <span className="min-w-0 truncate font-semibold text-ink">{patient.lastName} {patient.firstName}</span>
+               {/* Telefonda ism kartaning o'zida katta yozilgan — bu yerda takrorlanmaydi */}
+               <ChevronRight className="hidden sm:block w-4 h-4 text-faint" aria-hidden="true" />
+               <span className="hidden sm:inline min-w-0 truncate font-semibold text-ink">{patient.lastName} {patient.firstName}</span>
             </nav>
 
             {/* Bir ustun (2026-11-24): tepada bemor qatori, ostida tablar va ish.
@@ -852,7 +853,7 @@ export const PatientDetails: React.FC<PatientDetailsProps> = ({
             {/* ── TABLAR — o'ng ustunning tepasida. Belgisiz: 9 ta tab belgi bilan
                 1366 kenglikdagi ekranga sig'masdi va qator suriladigan bo'lib qolardi. */}
             <div role="tablist" aria-label={t('card.tabs')}
-               className="flex gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] border-b border-line">
+               className="flex gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none] border-b border-line max-lg:sticky max-lg:top-[calc(3.5rem+env(safe-area-inset-top))] max-lg:z-20 max-lg:-mx-4 max-lg:px-3 max-lg:bg-canvas/95 max-lg:backdrop-blur">
                {TABS.filter(([id]) => id !== 'payments' || seesMoney).map(([id, key]) => {
                   const count = sectionCount(id);
                   const on = tab === id;
@@ -1091,7 +1092,7 @@ export const PatientDetails: React.FC<PatientDetailsProps> = ({
                                        {tx.status !== 'Paid' && <Badge status={tx.status} />}
                                        {/* Xato chek — «Tuzatish»: usul yoki bekor qilish
                                            (2026-11-28). Ilgari bu yerda faqat chop etish bor edi. */}
-                                       {tx.linkedToCharges && canFixPayment(tx, fixRights) && (
+                                       {canFixPayment(tx, fixRights) && (
                                           <button type="button" onClick={() => setFixingTx(tx)}
                                              className="h-8 px-2.5 rounded-lg text-[13px] font-semibold text-primary-700 dark:text-primary-300 hover:bg-primary-50 dark:hover:bg-primary-900/30">
                                              {t('fix.button')}
@@ -1149,6 +1150,7 @@ export const PatientDetails: React.FC<PatientDetailsProps> = ({
                patientName={formatFullName(patient)}
                charges={unpaidCharges}
                patientId={patient.id}
+               balance={patient.balance || 0}
                receivedByName={currentUserName || (myDoctor ? formatDoctorName(myDoctor) : undefined)}
                role={userRole}
                clinic={currentClinic}

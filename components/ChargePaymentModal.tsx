@@ -5,6 +5,10 @@ import {
 import { Modal, Button, Input } from './Common';
 import { VisitCharge } from '../types';
 import { getPaymentMethodLabel, clinicPaymentTypes } from '../utils/paymentMethods';
+import { PaymentBox, PayFooter } from './payment/PaymentBox';
+import { PaymentFixModal } from './finance/PaymentFixModal';
+import { Transaction } from '../types';
+import { BoxState, EMPTY_BOX, computeBox, distributeDiscount, maxLineDiscount } from '../shared/paymentTypes';
 import { api } from '../services/api';
 import { fmtDateTime, PrintClinic } from '../utils/printDocument';
 import { printReceipt, printReceiptA4, receiptA4Labels } from '../utils/printReceipt';
@@ -47,10 +51,12 @@ interface Props {
     clinic?: (PrintClinic & { enableReceipts?: boolean; paymentMethods?: string | null }) | null;
     onDone?: () => void;
     addToast?: (type: 'success' | 'error' | 'info', msg: string) => void;
+    /** Bemorning avansi — bo'lsa «Avansdan» tugmasi chiqadi */
+    balance?: number;
 }
 
 type Split = { method: string; amount: string };
-type Paid = { lines: { name: string; amount: number }[]; total: number; methods: { method: string; amount: number; label?: string }[]; left: number; number: string; at: Date };
+type Paid = { lines: { name: string; amount: number }[]; total: number; methods: { method: string; amount: number; label?: string }[]; left: number; discount?: number; number: string; at: Date; txs?: Transaction[] };
 
 const num = (v: number) => Math.round(v || 0).toLocaleString('uz-UZ').replace(/,/g, ' ');
 const round2 = (v: number) => Math.round(v * 100) / 100;
@@ -59,7 +65,7 @@ const remainingOf = (c: VisitCharge) => round2(c.total - (c.paidAmount || 0));
 const parseSum = (v: string) => Number(String(v).replace(/[^\d.]/g, '')) || 0;
 
 export const ChargePaymentModal: React.FC<Props> = ({
-    isOpen, onClose, patientName, charges, patientId, receivedByName, role, clinic, onDone, addToast,
+    isOpen, onClose, patientName, charges, patientId, receivedByName, role, clinic, onDone, addToast, balance = 0,
 }) => {
     const { t } = useLanguage();
     /* «Xodimlar → Ruxsatlar → Pul» bo'yicha (server ham shunday tekshiradi) */
@@ -88,16 +94,14 @@ export const ChargePaymentModal: React.FC<Props> = ({
 
     /** Belgilangan qatorlar (id). Sukut bo'yicha — hammasi. */
     const [picked, setPicked] = useState<Set<string>>(new Set());
-    const [amount, setAmount] = useState('');
-    /* Usul — klinika yoqqan to'lov turining id si (Sozlamalar → To'lov turlari) */
-    const [method, setMethod] = useState('cash');
+    /* YAGONA TO'LOV BLOKI (2026-11-29) — yangi xizmat oynasi bilan bir xil */
+    const [pay, setPay] = useState<BoxState>(EMPTY_BOX);
     const types = useMemo(() => clinicPaymentTypes(clinic), [clinic]);
-    const typeOf = (id: string) => types.find(x => x.id === id) || types[0];
-    /** Qo'shimcha usullar — «Boshqa usul qo'shish». Asosiy usulga qolgani tushadi. */
-    const [extra, setExtra] = useState<Split[]>([]);
+    const discountLimit = perms.limit('money', 'discount');
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
     const [done, setDone] = useState<Paid | null>(null);
+    const [fixing, setFixing] = useState<Transaction | null>(null);
     const [busyId, setBusyId] = useState('');
     const [discountFor, setDiscountFor] = useState<VisitCharge | null>(null);
     const [discountVal, setDiscountVal] = useState('');
@@ -121,9 +125,7 @@ export const ChargePaymentModal: React.FC<Props> = ({
         if (!isOpen) { setDone(null); return; }
         const all = new Set(unpaid.map(c => c.id));
         setPicked(all);
-        setAmount(String(round2(unpaid.reduce((s, c) => s + remainingOf(c), 0))));
-        setMethod('cash');
-        setExtra([]);
+        setPay(EMPTY_BOX);
         setError('');
         setDiscountFor(null);
         setRefundFor(null);
@@ -135,23 +137,32 @@ export const ChargePaymentModal: React.FC<Props> = ({
         const next = new Set(picked);
         if (next.has(c.id)) next.delete(c.id); else next.add(c.id);
         setPicked(next);
-        /* Summa belgilanganlar jamisiga teng bo'lib turadi */
-        setAmount(String(round2(unpaid.filter(x => next.has(x.id)).reduce((s, x) => s + remainingOf(x), 0))));
+        /* Summa belgilanganlar jamisiga qaytadi */
+        setPay(p => ({ ...p, paid: null }));
     };
 
-    const sum = parseSum(amount);
-    const extraSum = round2(extra.reduce((s, p) => s + parseSum(p.amount), 0));
-    const mainSum = round2(sum - extraSum);
-    const left = round2(pickedTotal - sum);
-    const over = sum > pickedTotal + 0.001;
+    /* Chegirma qatorlarga: har qatorning chegarasi — ruxsatdagi % dan avval
+       berilgan chegirma ayirilgani; qator kamida 1 so'm qoladi (server ham shunday) */
+    const pickedRows = useMemo(() => unpaid.filter(c => picked.has(c.id)), [unpaid, picked]);
+    const discLines = useMemo(() => pickedRows.map(c => {
+        const gross = round2((c.quantity || 1) * (c.unitPrice || 0)) || round2((c.total || 0) + (c.discount || 0));
+        const cap = Math.max(0, Math.floor((gross * discountLimit) / 100) - (c.discount || 0));
+        return { key: c.id, gross: remainingOf(c), cap: discountLimit >= 100 ? remainingOf(c) - 1 : cap };
+    }), [pickedRows, discountLimit]);
+    const maxDiscount = useMemo(() => maxLineDiscount(discLines, discountLimit), [discLines, discountLimit]);
+    const box = useMemo(() => computeBox(pickedTotal, pay, types, discountLimit, maxDiscount, balance),
+        [pickedTotal, pay, types, discountLimit, maxDiscount, balance]);
+    const lineDisc = useMemo(() => distributeDiscount(discLines, box.discount, discountLimit), [discLines, box.discount, discountLimit]);
+    const sum = box.paid;
+    const left = box.debt;
 
-    /** Summa belgilangan qatorlarga eskisidan boshlab taqsimlanadi */
+    /** Summa belgilangan qatorlarga eskisidan boshlab taqsimlanadi (chegirmadan keyingi qoldiq bo'yicha) */
     const allocate = (total: number): Record<string, number> => {
         const out: Record<string, number> = {};
         let rest = total;
         for (const c of unpaid) {
             if (!picked.has(c.id) || rest <= 0.001) continue;
-            const part = round2(Math.min(rest, remainingOf(c)));
+            const part = round2(Math.min(rest, remainingOf(c) - (lineDisc?.[c.id] || 0)));
             if (part > 0) out[c.id] = part;
             rest = round2(rest - part);
         }
@@ -161,17 +172,22 @@ export const ChargePaymentModal: React.FC<Props> = ({
     const submit = async () => {
         setError('');
         if (sum <= 0) { setError(t('cpay.enterAmount')); return; }
-        if (over) { setError(fill(t('cpay.over'), num(pickedTotal))); return; }
-        if (extra.length && mainSum <= 0) { setError(fill(t('cpay.splitTooBig'), num(sum))); return; }
+        if (box.problem === 'over') { setError(fill(t('cpay.over'), num(box.net))); return; }
+        if (box.problem === 'splitTooBig') { setError(fill(t('cpay.splitTooBig'), num(sum))); return; }
+        if (box.problem === 'balanceShort' || !lineDisc) return;
         const perCharge = allocate(sum);
         const ids = Object.keys(perCharge);
         if (ids.length === 0) { setError(t('chargepaymentmodal.qator_tanlanmagan')); return; }
-        const methods = [{ id: method, amount: mainSum }, ...extra.map(p => ({ id: p.method, amount: parseSum(p.amount) }))]
-            .filter(p => p.amount > 0)
-            .map(p => ({ method: typeOf(p.id).base, label: typeOf(p.id).label, amount: p.amount }));
+        const methods = box.parts;
 
         setSaving(true);
         try {
+            /* Chegirma — to'lovdan OLDIN qatorlarga yoziladi (server har birini
+               ruxsat chegarasi bo'yicha tekshiradi) */
+            for (const c of pickedRows) {
+                const d = lineDisc[c.id] || 0;
+                if (d > 0) await api.payments.discount(c.id, round2((c.discount || 0) + d));
+            }
             const res: any = await api.payments.pay({
                 chargeIds: ids,
                 perCharge,
@@ -180,8 +196,9 @@ export const ChargePaymentModal: React.FC<Props> = ({
             });
             const paid: Paid = {
                 lines: ids.map(id => ({ name: unpaid.find(c => c.id === id)?.name || '', amount: perCharge[id] })),
-                total: sum, methods, left: Math.max(0, left),
+                total: sum, methods, left: Math.max(0, left), discount: box.discount,
                 number: String(res?.transaction?.id || ids[0]).replace(/[^a-z0-9]/gi, '').slice(-6).toUpperCase(),
+                txs: (res?.transactions || (res?.transaction ? [res.transaction] : [])) as Transaction[],
                 at: new Date(),
             };
             /* Xabar chiqarilmaydi: chek oynasining o'zi tasdiq. Ilgari har to'lovda
@@ -207,6 +224,7 @@ export const ChargePaymentModal: React.FC<Props> = ({
             ],
             lines: p.lines.map(l => ({ name: l.name, quantity: 1, total: l.amount })),
             summary: [
+                ...((p.discount || 0) > 0 ? [{ label: t('pay.discount'), value: `−${num(p.discount || 0)} ${t('ui.som')}` }] : []),
                 { label: t('payment.total'), value: `${num(p.total)} ${t('ui.som')}`, strong: true },
                 ...p.methods.map(m => ({ label: m.label || getPaymentMethodLabel(m.method), value: num(m.amount) })),
                 ...(p.left > 0 ? [{ label: t('cpay.leftLabel'), value: `${num(p.left)} ${t('ui.som')}` }] : []),
@@ -296,7 +314,14 @@ export const ChargePaymentModal: React.FC<Props> = ({
                             <FileText className="w-4 h-4" /> {t('print.a4')}
                         </Button>
                     </div>
+                    {(done.txs || []).map(tx => (
+                        <Button key={tx.id} variant="secondary" onClick={() => setFixing(tx)} className="w-full">
+                            {t('fix.button')}{(done.txs || []).length > 1 ? ` · ${tx.methodLabel || getPaymentMethodLabel(tx.type)} ${num(tx.amount)}` : ''}
+                        </Button>
+                    ))}
                     <Button variant="secondary" onClick={onClose} className="w-full">{t('common.close')}</Button>
+                    <PaymentFixModal tx={fixing} clinic={clinic} onClose={() => setFixing(null)}
+                        onChanged={() => { onDone?.(); setFixing(null); onClose(); }} />
                 </div>
             </Modal>
         );
@@ -329,14 +354,6 @@ export const ChargePaymentModal: React.FC<Props> = ({
                                             </span>
                                         )}
                                     </span>
-                                    {canDiscount && (
-                                        <button type="button"
-                                            onClick={(e) => { e.preventDefault(); setDiscountFor(c); setDiscountVal(String(c.discount || 0)); }}
-                                            title={t('finance.table.discount')} aria-label={`${t('finance.table.discount')}: ${c.name}`}
-                                            className="p-1.5 rounded-lg text-faint hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-900/20 shrink-0">
-                                            <Percent className="w-4 h-4" />
-                                        </button>
-                                    )}
                                     <span className={`shrink-0 text-sm font-semibold tabular-nums ${on ? 'text-ink' : 'text-faint'}`}>{num(remainingOf(c))}</span>
                                 </label>
                             );
@@ -346,68 +363,8 @@ export const ChargePaymentModal: React.FC<Props> = ({
 
                 {unpaid.length > 0 && (
                     <>
-                        {/* ── Qancha: bitta summa ─────────────────────────────── */}
-                        <div>
-                            <label htmlFor="cpay-amount" className="block text-xs font-semibold text-muted mb-1.5">{t('cpay.amountLabel')}</label>
-                            <div className="flex flex-wrap items-center gap-2">
-                                {/* Raqam bo'sh joy bilan ko'rinadi: «145 000», «145000» emas */}
-                                <input id="cpay-amount" inputMode="numeric" value={amount ? num(parseSum(amount)) : ''}
-                                    onChange={e => { setAmount(e.target.value.replace(/\D/g, '')); setError(''); }}
-                                    onFocus={e => e.currentTarget.select()}
-                                    className="w-44 h-12 px-3 text-xl font-black text-right tabular-nums border border-line rounded-xl bg-surface text-ink focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500" />
-                                <button type="button" onClick={() => setAmount(String(Math.round(pickedTotal / 2)))} className={chip(false)}>{t('cpay.half')}</button>
-                                <button type="button" onClick={() => setAmount(String(pickedTotal))} className={chip(false)}>{t('cpay.all')}</button>
-                            </div>
-                            {/* Natija so'z bilan — kassir nima bo'lishini oldindan ko'radi */}
-                            <p className={`mt-1.5 text-sm font-semibold ${over ? 'text-red-600 dark:text-red-400' : left > 0.001 ? 'text-amber-700 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
-                                {over ? fill(t('cpay.over'), num(pickedTotal))
-                                    : left > 0.001 ? fill(t('cpay.leftAfter'), num(left))
-                                        : t('cpay.closedAll')}
-                            </p>
-                        </div>
-
-                        {/* ── Qanday: usul ────────────────────────────────────── */}
-                        <div>
-                            <p className="text-xs font-semibold text-muted mb-1.5">{t('advance.method')}</p>
-                            <div role="group" aria-label={t('advance.method')} className="flex flex-wrap gap-2">
-                                {types.map(x => (
-                                    <button key={x.id} type="button" aria-pressed={method === x.id} onClick={() => {
-                                        setMethod(x.id);
-                                        /* Qo'shimcha usul asosiysi bilan bir xil bo'lib qolmasin */
-                                        setExtra(s => s.map(p => p.method === x.id
-                                            ? { ...p, method: types.find(y => y.id !== x.id && !s.some(q => q.method === y.id))?.id || p.method } : p));
-                                    }} className={chip(method === x.id)}>
-                                        {x.label}
-                                    </button>
-                                ))}
-                            </div>
-                            {extra.map((p, i) => (
-                                <div key={i} className="mt-2 flex flex-wrap items-center gap-2">
-                                    <select value={p.method} aria-label={t('advance.method')}
-                                        onChange={e => setExtra(s => s.map((x, j) => (j === i ? { ...x, method: e.target.value } : x)))}
-                                        className="h-10 px-2 rounded-xl border border-line bg-surface text-sm text-ink">
-                                        {types.filter(x => x.id !== method).map(x => <option key={x.id} value={x.id}>{x.label}</option>)}
-                                    </select>
-                                    <input inputMode="numeric" value={p.amount} placeholder={t('chargepaymentmodal.summa')} aria-label={t('chargepaymentmodal.summa')}
-                                        onChange={e => setExtra(s => s.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))}
-                                        className="w-36 h-10 px-2 text-sm text-right tabular-nums border border-line rounded-xl bg-surface text-ink" />
-                                    <button type="button" onClick={() => setExtra(s => s.filter((_, j) => j !== i))} aria-label={t('common.delete')}
-                                        className="p-2 text-faint hover:text-red-600"><X className="w-4 h-4" /></button>
-                                </div>
-                            ))}
-                            {extra.length > 0 && (
-                                <p className={`mt-1.5 text-xs ${mainSum > 0 ? 'text-muted' : 'text-red-600 dark:text-red-400 font-semibold'}`}>
-                                    {fill(t('cpay.mainGets'), typeOf(method)?.label || '', num(Math.max(0, mainSum)))}
-                                </p>
-                            )}
-                            {extra.length < 2 && (
-                                <button type="button"
-                                    onClick={() => setExtra(s => [...s, { method: types.find(x => x.id !== method && !s.some(y => y.method === x.id))?.id || types[0]?.id || 'cash', amount: '' }])}
-                                    className="mt-2 text-xs font-semibold text-primary-600 dark:text-primary-400 hover:underline inline-flex items-center gap-1">
-                                    <Plus className="w-3 h-3" /> {t('cpay.addMethod')}
-                                </button>
-                            )}
-                        </div>
+                        <PaymentBox types={types} value={pay} onChange={v => { setPay(v); setError(''); }} result={box}
+                            gross={pickedTotal} discountLimit={discountLimit} balance={balance} disabled={saving} />
                     </>
                 )}
 
@@ -441,16 +398,17 @@ export const ChargePaymentModal: React.FC<Props> = ({
                     </details>
                 )}
 
-                <div className="flex items-center justify-end gap-2 pt-2">
-                    <Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button>
-                    {unpaid.length > 0 && (
-                        <button type="button" onClick={submit} disabled={saving || sum <= 0 || over}
-                            className="inline-flex items-center justify-center gap-2 h-12 px-6 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-base font-bold disabled:opacity-50">
-                            {saving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Wallet className="w-5 h-5" />}
-                            {fill(t('cpay.accept'), num(sum))}
-                        </button>
-                    )}
-                </div>
+                {unpaid.length > 0 ? (
+                    <div className="pt-3 border-t border-line">
+                        <PayFooter result={box} gross={pickedTotal} busy={saving} canSubmit={!box.problem && !!lineDisc}
+                            onCancel={onClose} onSubmit={submit}
+                            icon={saving ? <Loader2 className="w-5 h-5 animate-spin" /> : <Wallet className="w-5 h-5" />} />
+                    </div>
+                ) : (
+                    <div className="flex justify-end pt-2">
+                        <Button variant="secondary" onClick={onClose}>{t('common.close')}</Button>
+                    </div>
+                )}
             </div>
 
             {/* ── Chegirma ───────────────────────────────────────────────── */}

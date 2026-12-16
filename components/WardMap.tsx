@@ -1,6 +1,5 @@
 import React, { useMemo } from 'react';
 import { Check, Edit2, Loader2, Plus, Sparkles } from 'lucide-react';
-import { Card } from './Common';
 import { Admission, Bed, Ward } from '../types';
 import { useLanguage, fill } from '../context/LanguageContext';
 import { initialsOf } from '../utils/flow';
@@ -55,7 +54,8 @@ interface Props {
     postActions?: React.ReactNode;
     onOpenAdmission: (a: Admission) => void;
     onAdmit: (bed: Bed, ward: Ward) => void;
-    onBedReady: (bedId: string) => void;
+    /** Berilmasa — «Koyka tayyor» tugmasi ko'rinmaydi (shifokorga server ruxsat bermaydi) */
+    onBedReady?: (bedId: string) => void;
     onEditWard: (w: Ward) => void;
     onAddBed: (wardId: string) => void;
     onGive: (order: MedOrderRow) => void;
@@ -63,7 +63,6 @@ interface Props {
 
 
 
-const TAB = 'absolute -top-2.5 left-5 inline-flex items-center gap-1.5 h-[18px] px-2 rounded-md bg-surface text-[10.5px] font-extrabold uppercase tracking-wider whitespace-nowrap';
 
 const isToday = (iso?: string | null) => !!iso && new Date(iso).toDateString() === new Date().toDateString();
 /* Obxod sanasi — matn («2026-10-04»), vaqt emas: «Bugun» ekranidagi
@@ -128,6 +127,17 @@ export const WardMap: React.FC<Props> = ({
     }, [schedule]);
 
 
+    /* Qancha kechikdi — «08:00 · vaqti keldi» 08:05 da ham, 14:00 da ham bir xil
+       ko'rinardi (hamshira maslahatchisi, 2026-11-29) */
+    const lateText = (hm: string) => {
+        const m = /^(\d{1,2}):(\d{2})$/.exec(hm || '');
+        if (!m) return '';
+        const now = new Date();
+        const mins = Math.floor((now.getHours() * 60 + now.getMinutes()) - (Number(m[1]) * 60 + Number(m[2])));
+        if (mins < 15) return '';
+        return mins < 60 ? fill(t('inp.lateMin'), mins) : fill(t('inp.lateHour'), Math.floor(mins / 60));
+    };
+
     const bedTile = (b: Bed, w: Ward) => {
         /* Koykadagi bemor: avval server bergan `bed.admissions`, bo'lmasa —
            yotganlar ro'yxatidan koyka bo'yicha. Demoda koykalarda
@@ -148,34 +158,34 @@ export const WardMap: React.FC<Props> = ({
             return (
                 <button key={b.id} type="button" onClick={() => adm && onOpenAdmission(adm)}
                     aria-label={`${w.name} · ${b.label} — ${occ.patientName}`}
-                    className="w-full flex items-center gap-2.5 pl-2 pr-2.5 py-2 rounded-2xl border-[1.5px] border-line bg-surface hover:border-pink-300 dark:hover:border-pink-700 text-left transition-colors">
-                    <span className={`shrink-0 w-9 h-9 rounded-full border-[2.5px] ${due > 0 ? 'border-red-400' : 'border-pink-400'} bg-surface text-ink text-[11px] font-extrabold inline-flex items-center justify-center`}>
+                    className="w-full flex items-center gap-2.5 pl-2 pr-2.5 py-2 rounded-xl border border-line bg-surface hover:border-primary-400 text-left transition-colors">
+                    <span className={`shrink-0 w-9 h-9 rounded-full ${due > 0 ? 'bg-red-50 text-red-700 ring-2 ring-red-300 dark:bg-red-900/30 dark:text-red-300' : 'bg-elevated text-muted'} text-[11px] font-bold inline-flex items-center justify-center`}>
                         {initialsOf(occ.patientName)}
                     </span>
                     <span className="min-w-0 flex-1 flex flex-col leading-snug">
-                        <span className="text-[13px] font-extrabold text-ink truncate">{occ.patientName}</span>
+                        <span className="text-[13px] font-semibold text-ink truncate">{occ.patientName}</span>
                         <span className="text-[11px] text-muted truncate">
                             {b.label} · {fill(t('today.dayN'), daysIn(occ.admittedAt))}{adm?.doctorName ? ` · ${adm.doctorName}` : ''}
                         </span>
-                        {flag && <span className={`text-[11px] font-extrabold truncate ${flag.tone}`}>{flag.text}</span>}
+                        {flag && <span className={`text-[11px] font-semibold truncate ${flag.tone}`}>{flag.text}</span>}
                     </span>
                 </button>
             );
         }
         if (b.status === 'Cleaning') {
             return (
-                <div key={b.id} className="flex items-center gap-2 pl-3 pr-2 py-2 rounded-2xl border-[1.5px] border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30">
+                <div key={b.id} className="flex items-center gap-2 pl-3 pr-2 py-2 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30">
                     <span className="min-w-0 flex-1 text-[12px] font-bold text-amber-800 dark:text-amber-300 truncate">{b.label} · {t('zones.inp.bedCleaning')}</span>
-                    <button type="button" onClick={() => onBedReady(b.id)} disabled={saving}
+                    {onBedReady && <button type="button" onClick={() => onBedReady(b.id)} disabled={saving}
                         className="shrink-0 inline-flex items-center gap-1 h-8 px-2.5 rounded-lg bg-surface border border-amber-300 dark:border-amber-800 text-[11px] font-extrabold text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/40 disabled:opacity-50">
                         <Sparkles className="w-3 h-3" /> {t('inpatient.koyka_tayyor')}
-                    </button>
+                    </button>}
                 </div>
             );
         }
         const blocked = b.status === 'Blocked';
         return (
-            <div key={b.id} className={`flex items-center gap-2 pl-3 pr-2 py-2 rounded-2xl border-[1.5px] border-dashed ${blocked ? 'border-line bg-elevated/60' : 'border-pink-300/80 dark:border-pink-800/70'}`}>
+            <div key={b.id} className={`flex items-center gap-2 pl-3 pr-2 py-2 rounded-xl border border-dashed ${blocked ? 'border-line bg-elevated/60' : 'border-line hover:border-primary-400'}`}>
                 {canManage && !blocked ? (
                     <button type="button" onClick={() => onAdmit(b, w)}
                         aria-label={`${w.name} · ${b.label}: ${t('inp.admit')}`}
@@ -191,27 +201,26 @@ export const WardMap: React.FC<Props> = ({
     };
 
     return (
-        <Card className="p-5 sm:p-6">
-            <section aria-labelledby="ward-map-title">
+        <section aria-labelledby="ward-map-title">
                 {/* Sarlavha yonidagi besh sonli izoh olib tashlandi (2026-11-19):
                     «muolaja vaqti keldi» va «ko'rilmagan» koykaning o'zida,
                     band/bo'sh — palata nomi yonida (2/4). */}
-                <h2 id="ward-map-title" className="text-lg font-black text-ink">{t('wardmap.title')}</h2>
+                {/* Sarlavha — faqat ekran o'quvchi uchun: «Xarita» tabi o'zi aytib turibdi (2026-11-29) */}
+                <h2 id="ward-map-title" className="sr-only">{t('wardmap.title')}</h2>
 
-                <div className="mt-7 grid grid-cols-1 gap-y-7 xl:grid-cols-[minmax(0,1fr)_minmax(0,25rem)] xl:gap-x-6">
+                <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,25rem)] xl:gap-x-5">
                     {/* ── Palatalar ── */}
-                    <div className="min-w-0 grid grid-cols-1 md:grid-cols-2 gap-x-5 gap-y-7 content-start">
+                    <div className="min-w-0 grid grid-cols-1 md:grid-cols-2 gap-4 content-start">
                         {wards.map(w => {
                             const list = w.beds || [];
                             const busy = list.filter(b => b.status === 'Occupied').length;
                             return (
-                                <div key={w.id} className="relative rounded-[22px] border-[1.5px] border-pink-200 dark:border-pink-900/50 bg-pink-50/50 dark:bg-pink-950/15 px-3 pt-[18px] pb-3">
-                                    <span className={`${TAB} max-w-[calc(100%-6.5rem)] text-pink-700 dark:text-pink-300`}>
-                                        <span className="truncate">{w.name}</span>
-                                        <span className="text-muted tabular-nums">{busy}/{list.length}</span>
-                                    </span>
+                                <div key={w.id} className="card p-3">
+                                    <div className="flex items-center gap-2 px-1 pb-2">
+                                        <span className="min-w-0 truncate text-sm font-semibold text-ink">{w.name}</span>
+                                        <span className="text-[13px] text-muted tabular-nums">{busy}/{list.length}</span>
                                     {canManage && (
-                                        <span className="absolute -top-3 right-4 inline-flex items-center gap-0.5 px-1 rounded-md bg-surface">
+                                        <span className="ml-auto inline-flex items-center gap-0.5">
                                             <button type="button" onClick={() => onEditWard(w)} title={t('inp.editWard')} aria-label={`${w.name}: ${t('inp.editWard')}`}
                                                 className="w-6 h-6 inline-flex items-center justify-center rounded text-faint hover:text-primary-600 dark:hover:text-primary-400">
                                                 <Edit2 className="w-3.5 h-3.5" />
@@ -222,20 +231,20 @@ export const WardMap: React.FC<Props> = ({
                                             </button>
                                         </span>
                                     )}
+                                    </div>
                                     {list.length === 0
                                         ? <p className="px-2 py-3 text-xs font-semibold text-muted">{t('wardmap.noBeds')}</p>
                                         : <div className="flex flex-col gap-2">{list.map(b => bedTile(b, w))}</div>}
-                                    {wardNote && <p className="mt-2 px-1 text-[10.5px] font-semibold text-faint truncate">{wardNote(w)}</p>}
+                                    {wardNote && <p className="mt-2 px-1 text-[11px] text-faint truncate">{wardNote(w)}</p>}
                                 </div>
                             );
                         })}
                     </div>
 
                     {/* ── Hamshira posti ── */}
-                    <div id="nurse-post" className="relative scroll-mt-24 self-start w-full xl:sticky xl:top-24 min-w-0 rounded-[22px] border-[1.5px] border-primary-200 dark:border-primary-800/60 bg-primary-50/60 dark:bg-primary-900/15 px-3 pt-[18px] pb-3 flex flex-col gap-2">
-                        <span className={`${TAB} text-muted`}>
-                            <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-emerald-500" />{t('wardmap.post')}
-                        </span>
+                    <div id="nurse-post" className="card relative scroll-mt-24 self-start w-full xl:sticky xl:top-24 min-w-0 p-3 flex flex-col gap-2">
+                        {/* «HAMSHIRA POSTI · MUOLAJA VARAQASI» — o'ylab topilgan sarlavha edi; oddiy so'z (2026-11-29) */}
+                        <p className="px-1 text-sm font-semibold text-ink">{t('inp.post')}</p>
                         {postActions && <div className="flex flex-wrap items-center gap-2 px-1 pb-1">{postActions}</div>}
 
                         {!schedule ? (
@@ -248,22 +257,24 @@ export const WardMap: React.FC<Props> = ({
                             <ul className="flex flex-col gap-2">
                                 {post.tasks.map(x => {
                                     const o = x.order;
-                                    const where = [x.row.ward, x.row.bed].filter(Boolean).join(' / ');
-                                    const state = x.state === 'due' ? t('inp.medDueNow') : x.state === 'prn' ? t('wardmap.prn') : '';
+                                    /* Koyka birinchi — qator kesilganda ham ko'rinsin (ilgari «1-palata (umumiy) / 1-…») */
+                                    const where = [x.row.bed, x.row.ward].filter(Boolean).join(' · ');
+                                    const late = x.state === 'due' ? lateText(x.time) : '';
+                                    const state = x.state === 'due' ? `${t('inp.medDueNow')}${late ? ` · ${late}` : ''}` : x.state === 'prn' ? t('wardmap.prn') : '';
                                     return (
-                                        <li key={x.key} className={`flex items-center gap-2.5 pl-2.5 pr-2 py-2 rounded-2xl border-[1.5px] bg-surface ${x.state === 'due' ? 'border-red-300 dark:border-red-800' : 'border-line'}`}>
-                                            <span className={`shrink-0 w-11 text-center text-[13px] font-black tabular-nums ${x.state === 'due' ? 'text-red-600 dark:text-red-400' : 'text-muted'}`}>
+                                        <li key={x.key} className={`flex items-center gap-2.5 pl-2.5 pr-2 py-2 rounded-xl border bg-surface ${x.state === 'due' ? 'border-red-300 dark:border-red-800' : 'border-line'}`}>
+                                            <span className={`shrink-0 w-11 text-center text-[13px] font-bold tabular-nums ${x.state === 'due' ? 'text-red-600 dark:text-red-400' : 'text-muted'}`}>
                                                 {x.time || '—'}
                                             </span>
                                             <span className="min-w-0 flex-1 flex flex-col leading-snug">
-                                                <span className="text-[13px] font-extrabold text-ink truncate">
+                                                <span className="text-[13px] font-semibold text-ink truncate">
                                                     {o.name}{o.dosage ? <span className="font-semibold text-muted"> · {o.dosage}</span> : null}
                                                 </span>
                                                 <span className="text-[11px] text-muted truncate">
                                                     {x.row.patientName}{where ? ` · ${where}` : ''}{o.route ? ` · ${o.route}` : ''}
                                                 </span>
                                                 {state && (
-                                                    <span className={`text-[11px] font-extrabold truncate ${x.state === 'due' ? 'text-red-600 dark:text-red-400' : 'text-muted'}`}>
+                                                    <span className={`text-[11px] font-semibold truncate ${x.state === 'due' ? 'text-red-600 dark:text-red-400' : 'text-muted'}`}>
                                                         {state}{x.state === 'prn' && o.frequency ? ` · ${o.frequency}` : ''}
                                                         {x.state === 'prn' && (o.marks || []).length > 0 ? ` · ${(o.marks || []).map(m => hhmm(m.givenAt)).join(', ')}` : ''}
                                                     </span>
@@ -272,8 +283,8 @@ export const WardMap: React.FC<Props> = ({
                                             {canGiveMeds && x.first && (
                                                 <button type="button" onClick={() => onGive(o)} disabled={busyOrder === o.id}
                                                     aria-label={`${x.row.patientName} — ${o.name}: ${t('wardmap.given')}`}
-                                                    className={`shrink-0 inline-flex items-center gap-1 h-9 px-2.5 rounded-xl text-xs font-extrabold transition-colors disabled:opacity-50 ${x.state === 'due'
-                                                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                                    className={`shrink-0 inline-flex items-center gap-1 h-9 px-2.5 rounded-xl text-xs font-semibold transition-colors disabled:opacity-50 ${x.state === 'due'
+                                                        ? 'border border-emerald-600 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 dark:text-emerald-300 dark:bg-emerald-900/20'
                                                         : 'border border-line text-muted hover:text-ink hover:bg-elevated'}`}>
                                                     {busyOrder === o.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" strokeWidth={3} />}
                                                     {t('wardmap.given')}
@@ -285,13 +296,12 @@ export const WardMap: React.FC<Props> = ({
                             </ul>
                         )}
 
-                        <p className="pt-2.5 mt-1 border-t border-dashed border-primary-200 dark:border-primary-800/60 px-1 text-[11.5px] font-bold text-muted">
+                        <p className="pt-2.5 mt-1 border-t border-line-soft px-1 text-[12px] text-muted">
                             {fill(t('wardmap.doneToday'), post.done)}
                         </p>
                     </div>
                 </div>
-            </section>
-        </Card>
+        </section>
     );
 };
 

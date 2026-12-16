@@ -3,6 +3,7 @@ import { Phone, CalendarClock } from 'lucide-react';
 import { api, FollowUpRow } from '../services/api';
 import { useLanguage, fill } from '../context/LanguageContext';
 import { useResourceSync } from '../hooks/useDataSync';
+import { usePhoneFold, FoldButton } from './PhoneFold';
 import { formatUzPhone } from '../shared/validation';
 import { formatDate } from '../utils/format';
 
@@ -25,6 +26,7 @@ export const FollowUpList: React.FC<{ onOpenPatient: (id: string, book?: boolean
     const [data, setData] = useState<{ today: string; rows: FollowUpRow[] } | null>(null);
     const [filter, setFilter] = useState<'all' | 'open' | 'booked'>('all');
     const [showAll, setShowAll] = useState(false);
+    const fold = usePhoneFold();
 
     const load = useCallback(() => { api.followUps.list().then(setData).catch(() => { }); }, []);
     useEffect(() => { load(); }, [load]);
@@ -57,9 +59,13 @@ export const FollowUpList: React.FC<{ onOpenPatient: (id: string, book?: boolean
                         <CalendarClock className="w-4 h-4 text-muted" aria-hidden="true" />
                         {fill(t('fu.title'), data.rows.length)}
                     </h2>
-                    <p className="text-[12px] text-muted mt-0.5">{t('fu.sub')}</p>
+                    {!fold.folded && <p className="text-[12px] text-muted mt-0.5">{t('fu.sub')}</p>}
                 </div>
-                <div role="group" aria-label={t('fu.filter')} className="ml-auto inline-flex p-1 rounded-xl bg-elevated/70 gap-0.5">
+                {fold.isPhone && (
+                    <span className="ml-auto"><FoldButton open={fold.open} count={data.rows.length} onToggle={fold.toggle} /></span>
+                )}
+                {!fold.folded && (
+                <div role="group" aria-label={t('fu.filter')} className="sm:ml-auto inline-flex p-1 rounded-xl bg-elevated/70 gap-0.5">
                     {tabs.map(x => (
                         <button key={x.id} type="button" aria-pressed={filter === x.id} onClick={() => { setFilter(x.id); setShowAll(false); }}
                             className={`h-8 px-3 rounded-lg text-[13px] ${filter === x.id ? 'bg-surface shadow-sm font-semibold text-ink' : 'font-medium text-muted hover:text-ink'}`}>
@@ -67,7 +73,9 @@ export const FollowUpList: React.FC<{ onOpenPatient: (id: string, book?: boolean
                         </button>
                     ))}
                 </div>
+                )}
             </div>
+            {!fold.folded && <>
             <ul className="divide-y divide-line-soft border-t border-line-soft">
                 {shown.map(r => {
                     const w = when(r);
@@ -112,6 +120,7 @@ export const FollowUpList: React.FC<{ onOpenPatient: (id: string, book?: boolean
                     </button>
                 </div>
             )}
+            </>}
         </section>
     );
 };

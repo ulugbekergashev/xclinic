@@ -6,6 +6,7 @@ import { Patient, Doctor, Appointment, Transaction, Clinic, UserRole } from '../
 import { api, getFileUrl } from '../services/api';
 import type { Snapshot } from '../services/api';
 import { usePatientSearch } from '../hooks/usePatientSearch';
+import { useMedia, PHONE_MEDIA } from '../hooks/useMedia';
 import { PatientFormModal } from '../components/PatientFormModal';
 import { OverflowMenu, OverflowItem } from '../components/OverflowMenu';
 import { useLanguage, fill } from '../context/LanguageContext';
@@ -57,6 +58,8 @@ interface PatientsProps {
 type ListFilter = 'all' | 'new' | 'debtor';
 
 const ctl = 'h-10 rounded-xl border border-line bg-surface text-sm text-ink focus:outline-none focus:ring-2 focus:ring-primary-500/40 focus:border-primary-500';
+/** Sensorli ekran (telefon, planshet) — qidiruvga avtomatik fokus berilmaydi */
+const IS_TOUCH = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
 const th = 'px-4 py-3 text-left text-[13px] font-medium text-muted whitespace-nowrap';
 
 export const Patients: React.FC<PatientsProps> = ({
@@ -71,6 +74,8 @@ export const Patients: React.FC<PatientsProps> = ({
   showPatientPhone = true,
 }) => {
   const { t } = useLanguage();
+  /* Telefonda kartalar, kattaroq ekranda jadval — faqat bittasi chiziladi */
+  const isPhone = useMedia(PHONE_MEDIA);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   /* Bemor formasi — YAGONA (`PatientFormModal`): yaratish va tahrirlash.
      Takror bemor (409) shu formaning o'zida ko'rsatiladi. */
@@ -207,17 +212,44 @@ export const Patients: React.FC<PatientsProps> = ({
   const partial = !searchActive && !filtersOn && total > patients.length;
   const colCount = 5 + (seesMoney ? 1 : 0) + (hasRowMenu ? 1 : 0);
 
+  /* Bo'sh ro'yxat — jadvalda ham, telefon kartalarida ham bir xil */
+  const emptyState = (
+    <>
+      <Search className="w-8 h-8 mx-auto mb-3 text-faint" aria-hidden="true" />
+      <p className="text-sm text-muted">
+        {searchTerm.trim()
+          ? fill(t('plist.notFound'), searchTerm.trim())
+          : t('plist.emptyList')}
+      </p>
+      <div className="mt-4 flex flex-wrap justify-center gap-2">
+        {filtersOn && (
+          <button type="button" onClick={clearFilters}
+            className="h-10 px-4 rounded-xl border border-line text-sm font-medium text-ink hover:bg-elevated">
+            {t('plist.clearFilters')}
+          </button>
+        )}
+        {searchTerm.trim() && canCreate && (
+          <button type="button" onClick={() => setIsAddModalOpen(true)}
+            className="inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-sm font-semibold">
+            <Plus className="w-4 h-4" aria-hidden="true" /> {t('patients.buttons.add')}
+          </button>
+        )}
+      </div>
+    </>
+  );
+
   return (
     <div className="space-y-4 animate-fade-in">
       <h1 className="sr-only">{t('patients.title')}</h1>
 
       {/* ── Asboblar qatori ─────────────────────────────────────────── */}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative grow basis-64 min-w-0">
+        <div className="relative grow basis-full sm:basis-64 min-w-0">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-faint pointer-events-none" aria-hidden="true" />
           <input
             type="search"
-            autoFocus
+            /* Telefonda klaviatura o'zi ochilib ro'yxatni yopmasin */
+            autoFocus={!IS_TOUCH}
             aria-label={t('plist.search')}
             placeholder={t('plist.search')}
             className={`${ctl} w-full pl-10 pr-9`}
@@ -232,12 +264,12 @@ export const Patients: React.FC<PatientsProps> = ({
           )}
         </div>
 
-        <div className="relative shrink-0">
+        <div className="relative flex-1 sm:flex-none min-w-0">
           <select
             value={filterDoctor}
             onChange={(e) => setFilterDoctor(e.target.value)}
             aria-label={t('common.doctor')}
-            className={`${ctl} appearance-none pl-3.5 pr-9 max-w-[16rem] ${filterDoctor !== 'all' ? 'border-primary-500 text-primary-700 dark:text-primary-300 font-medium' : ''}`}
+            className={`${ctl} w-full sm:w-auto appearance-none pl-3.5 pr-9 sm:max-w-[16rem] ${filterDoctor !== 'all' ? 'border-primary-500 text-primary-700 dark:text-primary-300 font-medium' : ''}`}
           >
             <option value="all">{t('plist.allDoctors')}</option>
             <option value="none">{t('patients.filter.unassigned')}</option>
@@ -250,7 +282,7 @@ export const Patients: React.FC<PatientsProps> = ({
 
         {perms.can('patients', 'card', 'export') && (
           <button type="button" onClick={handleExport}
-            className="shrink-0 inline-flex items-center gap-2 h-10 px-3.5 rounded-xl border border-line bg-surface text-sm font-medium text-ink hover:bg-elevated">
+            className="hidden sm:inline-flex shrink-0 items-center gap-2 h-10 px-3.5 rounded-xl border border-line bg-surface text-sm font-medium text-ink hover:bg-elevated">
             <Download className="w-4 h-4 text-muted" aria-hidden="true" /> {t('patients.buttons.export')}
           </button>
         )}
@@ -265,12 +297,12 @@ export const Patients: React.FC<PatientsProps> = ({
 
       {/* ── Ro'yxat tanlovi: soni bilan, bosilsa jadval toraadi ─────── */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div role="group" aria-label={t('plist.listGroup')} className="inline-flex items-center bg-elevated/70 rounded-xl p-1 gap-0.5">
+        <div role="group" aria-label={t('plist.listGroup')} className="inline-flex max-w-full overflow-x-auto items-center bg-elevated/70 rounded-xl p-1 gap-0.5">
           {listTabs.map(([key, label]) => {
             const on = listFilter === key;
             return (
               <button key={key} type="button" aria-pressed={on} onClick={() => setListFilter(key)}
-                className={`h-8 px-3 inline-flex items-center gap-2 rounded-lg text-[13px] transition-colors ${on
+                className={`h-9 sm:h-8 shrink-0 px-3 inline-flex items-center gap-2 rounded-lg text-[13px] transition-colors ${on
                   ? 'bg-surface shadow-sm text-ink font-semibold'
                   : 'text-muted hover:text-ink font-medium'}`}>
                 {label}
@@ -291,7 +323,70 @@ export const Patients: React.FC<PatientsProps> = ({
         )}
       </div>
 
-      {/* ── Jadval ──────────────────────────────────────────────────── */}
+      {/* ── TELEFON: kartalar ro'yxati (2026-12-16) ─────────────────────
+          Jadval telefonda 958px kenglikda edi: qarz va oxirgi tashrifni
+          ko'rish uchun yonga surish kerak bo'lardi. Endi har bemor — bitta
+          karta: ism va qarz bir qatorda, ostida telefon (bosilsa qo'ng'iroq),
+          shifokor va oxirgi tashrif. */}
+      {isPhone ? (
+      <ul className="card divide-y divide-line-soft overflow-hidden" aria-label={t('patients.title')}>
+        {filteredPatients.map((patient) => {
+          const docName = doctorNameOf(patient);
+          const age = calcAge(patient.dob);
+          const due = debts.get(patient.id) || 0;
+          const visited = patient.lastVisit && patient.lastVisit !== 'Never';
+          return (
+            <li key={patient.id} className="flex items-center gap-3 pl-4 pr-1.5 py-3 active:bg-elevated/70"
+              onClick={() => onPatientClick(patient.id)}>
+              <div aria-hidden="true" className="h-11 w-11 shrink-0 rounded-full bg-primary-50 dark:bg-primary-900/40 grid place-items-center text-primary-700 dark:text-primary-300 font-semibold text-sm overflow-hidden">
+                {patient.avatarUrl
+                  ? <img src={getFileUrl('patient-avatar', patient.id)} alt="" className="w-full h-full object-cover" />
+                  : `${patient.lastName?.[0] || ''}${patient.firstName?.[0] || ''}`.toUpperCase()}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-baseline gap-2">
+                  <button type="button"
+                    onClick={(e) => { e.stopPropagation(); onPatientClick(patient.id); }}
+                    className="min-w-0 flex-1 text-left text-[15px] font-semibold text-ink truncate">
+                    {formatFullName(patient)}
+                  </button>
+                  {seesMoney && due > 0 && (
+                    <span className="shrink-0 text-sm font-bold text-red-600 dark:text-red-400 tabular-nums">
+                      −{formatNumber(due)}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 flex items-center gap-1.5 text-[13px] text-muted tabular-nums">
+                  {showPatientPhone && patient.phone
+                    ? <a href={`tel:${patient.phone.replace(/[^\d+]/g, '')}`} onClick={(e) => e.stopPropagation()}
+                        className="text-primary-700 dark:text-primary-300 font-medium">{patient.phone}</a>
+                    : <span>{maskPhone(patient.phone)}</span>}
+                  <span className="text-faint">· {age ?? '—'} · {patient.gender === 'Male' ? t('plist.male') : t('plist.female')}</span>
+                </div>
+                <div className="mt-0.5 text-[13px] truncate">
+                  {docName
+                    ? <span className="text-muted">{docName}</span>
+                    : <span className="text-amber-700 dark:text-amber-400">{t('patients.filter.unassigned')}</span>}
+                  <span className="text-faint"> · {visited ? formatDay(patient.lastVisit!) : t('patients.hali_kelmagan')}</span>
+                </div>
+              </div>
+              {hasRowMenu && (
+                <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
+                  <OverflowMenu label={t('patients.table.actions')} items={rowMenu(patient)} />
+                </div>
+              )}
+            </li>
+          );
+        })}
+        {filteredPatients.length === 0 && <li className="px-6 py-12 text-center">{emptyState}</li>}
+        {partial && (
+          <li className="px-4 py-3 text-[13px] text-muted">
+            {fill(t('plist.partial'), formatNumber(patients.length), formatNumber(total))}
+          </li>
+        )}
+      </ul>
+      ) : (
+      /* ── Jadval (planshet va kompyuter) ── */
       <div className="card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full border-collapse">
@@ -375,28 +470,7 @@ export const Patients: React.FC<PatientsProps> = ({
               })}
               {filteredPatients.length === 0 && (
                 <tr>
-                  <td colSpan={colCount} className="px-6 py-14 text-center">
-                    <Search className="w-8 h-8 mx-auto mb-3 text-faint" aria-hidden="true" />
-                    <p className="text-sm text-muted">
-                      {searchTerm.trim()
-                        ? fill(t('plist.notFound'), searchTerm.trim())
-                        : t('plist.emptyList')}
-                    </p>
-                    <div className="mt-4 flex flex-wrap justify-center gap-2">
-                      {filtersOn && (
-                        <button type="button" onClick={clearFilters}
-                          className="h-10 px-4 rounded-xl border border-line text-sm font-medium text-ink hover:bg-elevated">
-                          {t('plist.clearFilters')}
-                        </button>
-                      )}
-                      {searchTerm.trim() && canCreate && (
-                        <button type="button" onClick={() => setIsAddModalOpen(true)}
-                          className="inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-sm font-semibold">
-                          <Plus className="w-4 h-4" aria-hidden="true" /> {t('patients.buttons.add')}
-                        </button>
-                      )}
-                    </div>
-                  </td>
+                  <td colSpan={colCount} className="px-6 py-14 text-center">{emptyState}</td>
                 </tr>
               )}
             </tbody>
@@ -408,6 +482,7 @@ export const Patients: React.FC<PatientsProps> = ({
           </p>
         )}
       </div>
+      )}
 
       {/* Bemor formasi — YAGONA. Yaratish va tahrirlash bitta oynada. */}
       <PatientFormModal

@@ -188,6 +188,7 @@ export const RULES: Rule[] = [
        vaqt va kun qoidasi marshrut ichida (paymentCorrection.ts). */
     { method: 'POST', path: '/api/transactions/:id/method', roles: owner(R) },
     { method: 'POST', path: '/api/transactions/:id/void', roles: owner(R) },
+    { method: 'POST', path: '/api/transactions/:id/edit', roles: owner(R) },
     { method: 'POST', path: '/api/payments', roles: owner(R) },
     /* Avans to'ldirish — kassirning ishi, xuddi to'lov kabi. */
     { method: 'POST', path: '/api/payments/advance', roles: owner(R) },
@@ -282,7 +283,7 @@ export const RULES: Rule[] = [
        u palata to'rini kunlik boshqaradi. O'chirish faqat egada. */
     { method: 'POST', path: '/api/wards/:id/beds', roles: owner(R) },
     { method: 'PUT', path: '/api/beds/:id', roles: owner(R) },
-    { method: 'DELETE', path: '/api/beds/:id', roles: owner() },
+    { method: 'DELETE', path: '/api/beds/:id', roles: owner(R) },
     /* Tayinlovni to'xtatish — shifokorning qarori, hamshiraning emas. */
     { method: 'PUT', path: '/api/medication-orders/:id', roles: owner(D) },
 
@@ -568,6 +569,7 @@ export const PERM_ROUTES: PermRoute[] = [
        keyin — tahrirlash/o'chirish ruxsati kerak (marshrut ichida tekshiriladi) */
     r('POST', '/api/transactions/:id/method', 'to\'lov usulini tuzatish', p => p.flag('money', 'payCreate') || p.flag('money', 'payEdit')),
     r('POST', '/api/transactions/:id/void', 'to\'lovni bekor qilish', p => p.flag('money', 'payCreate') || p.flag('money', 'payDelete')),
+    r('POST', '/api/transactions/:id/edit', 'to\'lovni tuzatish', p => p.flag('money', 'payCreate') || p.flag('money', 'payEdit')),
     r('DELETE', '/api/installments/:id', 'shartnomani o\'chirish', p => p.flag('money', 'payDelete')),
     r('POST', '/api/charges/:id/refund', 'pulni qaytarish', p => p.flag('money', 'refund')),
     r('PUT', '/api/charges/:id/discount', 'chegirma berish', p => p.limit('money', 'discount') > 0),

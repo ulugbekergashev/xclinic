@@ -15,6 +15,7 @@ import { resolveReferral, REFERRAL_VISIT_SELECT } from './referral';
 import { emitEvent } from './events';
 import { validateEncounterField } from '../shared/validation';
 import { checkDrugAllergy, ALLERGY_OVERRIDE_PREFIX } from '../shared/allergyMatch';
+import { parseTeeth } from '../shared/teeth';
 import { createCharge, cancelChargesBySource, payStateBySource, unpaidGate, paidChargeWhere, HttpError } from './billing';
 import { applyServiceRecipe, procedureTag, reverseMovementTx, withRetry } from './inventory';
 import { chargeBedDays } from './inpatient';
@@ -410,8 +411,19 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
         }
         if (!name) return res.status(400).json({ error: 'Xizmat nomi majburiy' });
 
+        /* TISHLAR (klinika so'rovi 2026-12-16): stomatolog nechta tishga
+           qilsa, narx shuncha marta. Tish raqamlari FDI bo'yicha (11–48,
+           sut tishlari 51–85), takrori olib tashlanadi. Qatorda soni =
+           tishlar soni, nomida raqamlar — chek va kartada qaysi tish
+           ekani ko'rinadi. Tish berilmasa — avvalgidek bitta. */
+        const teeth = parseTeeth(req.body?.teeth);
+        if (teeth === null) return res.status(400).json({ error: "Tish raqami noto'g'ri" });
+        const qty = Math.max(1, teeth.length);
+        if (teeth.length) name = `${name} (tish ${teeth.join(', ')})`;
+        const gross = basePrice * qty;
+
         const disc = Number(discount) || 0;
-        const lim = discountWithinLimit(req, basePrice, disc);
+        const lim = discountWithinLimit(req, gross, disc);
         if (!lim.ok) return res.status(403).json(discountDenied(lim.max));
         const proc = await prisma.treatmentProcedure.create({
             data: {
@@ -419,7 +431,7 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
                 procedureName: name,
                 serviceId: serviceId ? Number(serviceId) : null,
                 departmentId: visit.departmentId,
-                basePrice, discount: disc, finalPrice: Math.max(0, basePrice - disc),
+                basePrice: gross, discount: disc, finalPrice: Math.max(0, gross - disc),
                 notes: notes || null,
                 doctorId: doctorId || visit.doctorId || '',
                 doctorName: doctorName || visit.doctorName || '',
@@ -437,6 +449,7 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
                     userName: doctorName || visit.doctorName || null,
                     // O'chirilganda aynan shu chiqim omborga qaytadi
                     procedureId: proc.id,
+                    times: qty,
                 });
             } catch (e: any) {
                 // Ombor xatosi xizmat qo'shishni to'xtatmasligi kerak
@@ -452,7 +465,7 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
             source: 'Service', sourceId: proc.id,
             // Xizmat katalogidagi id — shifokor ulushi shunga qarab hisoblanadi
             serviceId: proc.serviceId ?? null,
-            name, unitPrice: basePrice, discount: disc,
+            name, quantity: qty, unitPrice: basePrice, discount: disc,
             createdByName: doctorName || visit.doctorName || null,
             doctorId: proc.doctorId || null,
             doctorName: proc.doctorName || null,
@@ -1046,6 +1059,16 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
             const existing = await prisma.labResult.findFirst({
                 where: { orderItemId: r.orderItemId, parameterId: r.parameterId },
             });
+            /* BO'SH QIYMAT = O'CHIRISH. Ilgari ekran bo'sh maydonni umuman
+               yubormasdi: xato kiritilgan raqamni o'chirib bo'lmasdi, faqat
+               boshqasiga almashtirish mumkin edi (2026-11-29). */
+            if (raw === '') {
+                if (existing) {
+                    await prisma.labResult.delete({ where: { id: existing.id } });
+                    changed = true;
+                }
+                continue;
+            }
             const data = {
                 value: raw, valueNum,
                 flag: flagFor(valueNum, ref),
@@ -1079,14 +1102,27 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
             });
         }
 
-        // Har bir qatorda kamida bitta natija bo'lsa — bajarilgan deb belgilaymiz
+        /* Tahlil HAMMA ko'rsatkichi kiritilganda bajarilgan. Ilgari bitta
+           raqam yetardi: chala tahlil «Tayyor» ga o'tib, shifokor uni to'liq
+           deb ko'rardi (2026-11-29). Ko'rsatkich nomi bo'yicha sanaladi —
+           jins/yosh variantlari bitta ko'rsatkich (`loadLabResultView` kabi). */
         for (const item of order.items) {
-            const cnt = await prisma.labResult.count({ where: { orderItemId: item.id } });
-            if (cnt > 0 && item.status !== 'Completed') {
-                await prisma.labOrderItem.update({ where: { id: item.id }, data: { status: 'Completed' } });
+            const params = await prisma.labTestParameter.findMany({ where: { testId: item.testId }, select: { id: true, name: true } });
+            const nameOf = new Map(params.map((p: any) => [p.id, p.name]));
+            const need = new Set(params.map((p: any) => p.name));
+            const rows = await prisma.labResult.findMany({ where: { orderItemId: item.id }, select: { parameterId: true, value: true } });
+            const have = new Set(rows.filter((x: any) => String(x.value ?? '').trim() !== '').map((x: any) => nameOf.get(x.parameterId)).filter(Boolean));
+            const done = need.size > 0 ? [...need].every(n => have.has(n)) : rows.length > 0;
+            const status = done ? 'Completed' : 'Pending';
+            if (item.status !== status) {
+                await prisma.labOrderItem.update({ where: { id: item.id }, data: { status } });
             }
         }
         const pending = await prisma.labOrderItem.count({ where: { orderId: order.id, status: { not: 'Completed' } } });
+        if (pending > 0 && order.status === 'Completed') {
+            // Natija o'chirildi — yo'llanma yana ishlanmoqda
+            await prisma.labOrder.update({ where: { id: order.id }, data: { status: 'Collected', completedAt: null } });
+        }
         if (pending === 0) {
             await prisma.labOrder.update({
                 where: { id: order.id },
@@ -1193,8 +1229,14 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
 
            To'siq faqat NATIJAGA: holatni «Bajarilmoqda» ga o'tkazish,
            narxni tuzatish yoki bekor qilish — to'lovsiz ham mumkin. */
-        const writesResult = conclusion !== undefined || findings !== undefined
-            || status === 'Completed';
+        /* QORALAMA TO'SIQSIZ (2026-11-29). Diagnost tavsifni bemor apparat
+           ostida yotganda yozadi — ilgari to'lov bo'lmasa bu matn ham 402
+           bilan qaytarilar va yo'qolardi. To'siq NATIJANI BERISHGA:
+           «Tayyor» qilish yoki tayyor xulosani o'zgartirish. Chop etish
+           ekranda to'lovgacha yopiq. */
+        const current = await prisma.diagnosticStudy.findUnique({ where: { id: req.params.id }, select: { status: true } });
+        const writesResult = status === 'Completed'
+            || ((conclusion !== undefined || findings !== undefined) && current?.status === 'Completed');
         if (writesResult) {
             const gate = await unpaidGate(prisma, clinicId, 'Study', req.params.id);
             if (gate) {
@@ -1283,6 +1325,14 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
 
     route('delete', '/api/studies/:id', async (req, res, clinicId) => {
         if (!(await owns('diagnosticStudy', req.params.id, clinicId))) return res.status(403).json({ error: "Ruxsat yo'q" });
+
+        /* TAYYOR XULOSA — tibbiy hujjat, o'chirilmaydi (2026-11-29). Ilgari
+           narxi 0 bo'lgan tayyor xulosa rasmlari bilan birga istalgan
+           shifokor qo'lida yo'qolishi mumkin edi. */
+        const st = await prisma.diagnosticStudy.findUnique({ where: { id: req.params.id }, select: { status: true } });
+        if (st?.status === 'Completed') {
+            return res.status(409).json({ error: "Tayyor xulosani o'chirib bo'lmaydi", code: 'STUDY_COMPLETED' });
+        }
 
         /* Puli olingan tekshiruv o'chirilmaydi (qisman to'langani ham) —
            avval kassada qaytarish. Tekshiruv FAYLLARDAN OLDIN: 409 bo'lsa
@@ -1602,8 +1652,11 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
             };
             for (const [key, raw] of Object.entries(vitalSigns || {})) {
                 const kind = map[key];
-                const value = Number(raw);
-                if (!kind || !isFinite(value)) continue;
+                /* Bo'sh maydon — o'lchov EMAS. Ilgari `Number('') === 0` bo'lib, harorat
+                   varag'iga «0°» yozilardi va grafik pastga qulardi (2026-11-29). */
+                if (raw === null || raw === undefined || String(raw).trim() === '') continue;
+                const value = Number(String(raw).replace(',', '.'));
+                if (!kind || !isFinite(value) || value <= 0) continue;
                 await prisma.vitalSign.create({
                     data: {
                         clinicId, patientId: adm.patientId,

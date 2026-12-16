@@ -37,7 +37,7 @@ const STORAGE_KEY = 'xclinic_demo_data';
 
    ⚠️ Demo to'plamiga yozuv qo'shsangiz yoki o'zgartirsangiz — SHU RAQAMNI
    OSHIRING, aks holda o'zgarish avval demoni ochgan odamga yetib bormaydi. */
-const DEMO_DATA_VERSION = 15;
+const DEMO_DATA_VERSION = 16;
 const VERSION_KEY = 'xclinic_demo_version';
 
 export const loadDemoData = () => {
@@ -748,7 +748,7 @@ export let DEMO_LAB_TECHNICIANS: LabTechnician[] = savedData?.labTechnicians || 
         id: 'demo-tech-1',
         firstName: 'Farhod',
         lastName: 'Karimov',
-        specialty: 'Metallkeramika',
+        specialty: 'Klinik laboratoriya',
         phone: '+998 90 999 88 77',
         status: 'Active',
         clinicId: 'demo-clinic-1'
@@ -757,7 +757,7 @@ export let DEMO_LAB_TECHNICIANS: LabTechnician[] = savedData?.labTechnicians || 
         id: 'demo-tech-2',
         firstName: 'Zuhra',
         lastName: 'Nazarova',
-        specialty: 'Veneer / E-max',
+        specialty: 'Biokimyo',
         phone: '+998 93 777 66 55',
         status: 'Active',
         clinicId: 'demo-clinic-1'
@@ -765,49 +765,11 @@ export let DEMO_LAB_TECHNICIANS: LabTechnician[] = savedData?.labTechnicians || 
 ];
 
 // Demo Lab Orders
-export let DEMO_LAB_ORDERS: LabOrder[] = savedData?.labOrders || [
-    {
-        id: 'demo-order-1',
-        patientName: 'Aziza Rahimova',
-        doctorName: 'Dr. Kamola Ahmedova',
-        technicianId: 'demo-tech-1',
-        technicianName: 'Karimov Farhod',
-        clinicId: 'demo-clinic-1',
-        orderType: 'Koronka',
-        material: 'Metallkeramika',
-        toothNumbers: '14, 15',
-        notes: 'Rang A2 bo\'lsin',
-        deadline: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-        price: 500000,
-        /* `totalPrice` — ekran AYNAN shu maydonni chizadi (LabOrders.tsx:295).
-           Faqat `price` berilgani uchun bu yo'llanma «0 so'm» bo'lib
-           ko'rinardi va kassaga tushmasdi (audit XC-29). */
-        totalPrice: 500000,
-        priority: 'Normal',
-        clinicianNotes: 'Tishlarni biroz yupqaroq qilish kerak',
-        status: 'In-Progress',
-        orderedAt: new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString(),
-    },
-    {
-        id: 'demo-order-2',
-        patientName: 'Bobur Aliyev',
-        doctorName: 'Dr. Jamshid Karimov',
-        technicianId: 'demo-tech-2',
-        technicianName: 'Nazarova Zuhra',
-        clinicId: 'demo-clinic-1',
-        orderType: 'Veneer',
-        material: 'E-max (Litiy disilkat)',
-        toothNumbers: '11, 12, 21, 22',
-        notes: 'Bleach 2 rang, ultra tabiiy shakl',
-        deadline: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-        price: 2400000,
-        totalPrice: 2400000,
-        priority: 'Urgent',
-        clinicianNotes: 'Bemor juda talabchan, iltimos sifatiga e\'tibor bering',
-        status: 'Pending',
-        orderedAt: new Date().toISOString(),
-    }
-];
+/* Klinik laboratoriya yo'llanmalari `services/api.ts` dagi `seedDemoLab` da
+   (tahlillar katalogi va natija qiymatlari o'sha yerda). Ilgari bu yerda
+   denta7 dan qolgan tish protezi buyurtmalari turardi — «Koronka ·
+   Metallkeramika, 500 000 so'm» klinik laboratoriya jurnalida (2026-11-29). */
+export let DEMO_LAB_ORDERS: LabOrder[] = savedData?.labOrders || [];
 
 /* ─────────────────────────────────────────────────────────────────────────────
    RO'YXATLAR TO'LDIRILADI
@@ -1249,46 +1211,6 @@ if (!savedData?.messageLogs) {
             patient: p ? { id: p.id, firstName: p.firstName, lastName: p.lastName, phone: p.phone } : undefined,
         } as MessageLog);
     }
-}
-
-if (!savedData?.labOrders) {
-    /** Ish turi → narx. Bir xil ish bir xil turadi — bu tabiiy ko'rinadi. */
-    const LAB_PRICE: Record<string, number> = {
-        Koronka: 900000, Vinir: 1600000, Protez: 2200000, Kappa: 450000,
-    };
-    const ORDERS: [number, string, string, LabOrder['status']][] = [
-        [6, 'Koronka', 'Sirkoniy', 'InProgress'],
-        [7, 'Protez', 'Akril', 'Ordered'],
-        [8, 'Vinir', 'Keramika', 'Completed'],
-        [9, 'Koronka', 'Metallkeramika', 'Collected'],
-        [10, 'Kappa', 'Silikon', 'InProgress'],
-    ];
-    ORDERS.forEach(([pid, orderType, material, status], i) => {
-        const p = DEMO_PATIENTS.find(x => x.id === `demo-patient-${pid}`);
-        DEMO_LAB_ORDERS.push({
-            id: `demo-order-g${i + 1}`,
-            clinicId: 'demo-clinic-1',
-            patientId: `demo-patient-${pid}`,
-            patientName: p ? `${p.firstName} ${p.lastName}` : 'Bemor',
-            doctorName: 'Dr. Kamola Ahmedova',
-            technicianId: 'demo-tech-1',
-            technicianName: 'Karimov Farhod',
-            orderType, material,
-            toothNumbers: `${11 + i}, ${12 + i}`,
-            notes: '',
-            deadline: dayISO(i + 2),
-            /* Narx ISH TURIGA qarab. Ilgari bu yerda `350000 + i * 120000`
-               turardi: ro'yxatdagi har bir narx oldingisidan aynan 120 000
-               ga ko'p bo'lib, seed generatordan chiqqani ko'rinib turardi
-               (audit XC-29). Qiymatlar Toshkent bozoridagi odatiy
-               narxlarga yaqinlashtirildi. */
-            price: LAB_PRICE[orderType] ?? 400000,
-            totalPrice: LAB_PRICE[orderType] ?? 400000,
-            priority: i === 1 ? 'Urgent' : 'Normal',
-            status,
-            orderedAt: dayFull(-(i + 1)),
-        } as LabOrder);
-    });
 }
 
 if (!savedData?.receptionists) {

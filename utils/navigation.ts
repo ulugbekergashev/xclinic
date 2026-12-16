@@ -158,8 +158,13 @@ export function visibleNavigation(role: UserRole, ac: AccessControl): NavItemDef
    Ro'yxatda yo'q yoki rolga yopiq punkt o'rnini menyudagi navbatdagisi
    oladi (laborantda — laboratoriya, hamshirada — statsionar). */
 const PHONE_FIRST = ['reception', 'patients', 'calendar', 'finance'];
-export function phoneNavigation(items: NavItemDef[], slots = 4): NavItemDef[] {
-    const first = PHONE_FIRST.map(id => items.find(i => i.id === id)).filter((i): i is NavItemDef => !!i);
+/* KLINIKA EGASI telefonda bemor yozmaydi — u pulni, hisobotni va
+   koykalarni kuzatadi (2026-12-16, egasining o'zi tanladi). Bemorlar va
+   Kalendar «Barchasi» ichida qoladi. */
+const PHONE_FIRST_OWNER = ['reception', 'dashboard', 'finance', 'inpatient'];
+export function phoneNavigation(items: NavItemDef[], slots = 4, role?: UserRole): NavItemDef[] {
+    const order = role === UserRole.CLINIC_ADMIN ? PHONE_FIRST_OWNER : PHONE_FIRST;
+    const first = order.map(id => items.find(i => i.id === id)).filter((i): i is NavItemDef => !!i);
     const rest = items.filter(i => !first.includes(i));
     return [...first, ...rest].slice(0, slots);
 }

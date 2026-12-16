@@ -69,6 +69,19 @@ export function pickRate(
     return { percent: fallback, basis: 'shifokor foizi' };
 }
 
+/* QATOR QAYSI BO'LIMNIKI — bo'lim stavkasi shunga qarab tanlanadi.
+   Avval XIZMATNING bo'limi: terapevt o'z qabulida EKG qilsa, EKG
+   diagnostika foizi bilan hisoblanadi (klinika so'rovi 2026-12-16:
+   «shifokor har bo'lim uchun alohida foiz olsin»). Ilgari qabulning
+   bo'limi olinardi va bitta qabuldagi hamma xizmat bir foizga tushardi.
+   Xizmat bo'limsiz bo'lsa — qabulniki, u ham bo'lmasa — shifokorniki. */
+export function chargeDepartment(
+    c: { service?: { departmentId?: string | null } | null; visit?: { departmentId?: string | null } | null },
+    doc?: { departmentId?: string | null } | null,
+): string | null {
+    return c.service?.departmentId || c.visit?.departmentId || doc?.departmentId || null;
+}
+
 /* ─── ULUSH HISOBI — YAGONA NUSXA ────────────────────────────────────────
 
    Ilgari bu funksiya `registerPayrollRoutes` ICHIDA yashirin turardi va
@@ -92,6 +105,7 @@ export async function computePayroll(prisma: any, clinicId: string, from: string
                         doctorId: true, doctorName: true, serviceId: true,
                         name: true, source: true, status: true,
                         visit: { select: { departmentId: true } },
+                        service: { select: { departmentId: true } },
                     },
                 },
             },
@@ -144,7 +158,7 @@ export async function computePayroll(prisma: any, clinicId: string, from: string
         const amount = round(p.amount || 0);   // qaytarish manfiy
         const { percent, basis } = pickRate(
             rates, c.doctorId, c.serviceId ?? null,
-            c.visit?.departmentId || doc?.departmentId || null,
+            chargeDepartment(c, doc),
             doc?.percentage ?? 0,
         );
         const share = round(amount * (percent / 100));

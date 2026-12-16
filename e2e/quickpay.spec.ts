@@ -50,7 +50,7 @@ test('«Bugun» ekranidan: yangi bemor, xizmat, to\'lov va chek', async ({ page 
     await expect(modal.getByText('Jami')).toBeVisible();
 
     // ── To'lov: oyna yopilmaydi, chek shu yerda ────────────────────────
-    await modal.getByRole('button', { name: /^To'lovni qabul qilish$/ }).click();
+    await modal.getByRole('button', { name: /^(To'lovni|\d[\d\s]*) qabul qilish$/ }).click();
     await expect(modal.getByText("To'lov qabul qilindi")).toBeVisible({ timeout: 20_000 });
     await expect(modal.getByText(surname)).toBeVisible();
 
@@ -89,7 +89,7 @@ test("bemorsiz: xizmat bosiladi, to'lov qabul qilinadi, chek chiqadi", async ({ 
 
     await modal.getByPlaceholder(/Xizmat nomini/).fill('konsultatsiya');
     await modal.getByRole('button', { name: /konsultatsiya/i }).first().click();
-    await modal.getByRole('button', { name: /^To'lovni qabul qilish$/ }).click();
+    await modal.getByRole('button', { name: /^(To'lovni|\d[\d\s]*) qabul qilish$/ }).click();
     await expect(modal.getByText("To'lov qabul qilindi")).toBeVisible({ timeout: 20_000 });
 
     const popupPromise = page.waitForEvent('popup');
@@ -115,7 +115,7 @@ test("xizmat belgilanmasa to'lov tugmasi o'chiq", async ({ page }) => {
     await page.getByRole('button', { name: /^To'lov qo'shish$/ }).click();
     const modal = page.getByRole('dialog');
 
-    await expect(modal.getByRole('button', { name: /^To'lovni qabul qilish$/ })).toBeDisabled();
+    await expect(modal.getByRole('button', { name: /^(To'lovni|\d[\d\s]*) qabul qilish$/ })).toBeDisabled();
 });
 
 test('statsionar: hisobga qator qo\'shiladi va hisob cheki chiqadi', async ({ page, request, baseURL }) => {
@@ -177,7 +177,7 @@ test('statsionar: hisobga qator qo\'shiladi va hisob cheki chiqadi', async ({ pa
 
         /* Kassadagi o'sha to'lov oynasi ochiladi (Moliya rejasi 9): qisman,
            bir necha usul, chek — hammasi shu yerda. Avval yarmi, keyin qolgani. */
-        await due.getByRole('button', { name: /^To'lovni qabul qilish$/ }).click();
+        await due.getByRole('button', { name: /^(To'lovni|\d[\d\s]*) qabul qilish$/ }).click();
         let pay = page.getByRole('dialog', { name: new RegExp(`To'lov — .*${surname}`) });
         await expect(pay).toBeVisible();
         await pay.getByRole('button', { name: /^Yarmi$/ }).click();
@@ -186,7 +186,7 @@ test('statsionar: hisobga qator qo\'shiladi va hisob cheki chiqadi', async ({ pa
         await pay.getByRole('button', { name: /^Yopish$/ }).last().click();
         await expect(due.getByText(/^90\s000 so'm$/)).toBeVisible({ timeout: 20_000 });
 
-        await due.getByRole('button', { name: /^To'lovni qabul qilish$/ }).click();
+        await due.getByRole('button', { name: /^(To'lovni|\d[\d\s]*) qabul qilish$/ }).click();
         pay = page.getByRole('dialog', { name: new RegExp(`To'lov — .*${surname}`) });
         await pay.getByRole('button', { name: /^90\s000 qabul qilish$/ }).click();
         await pay.getByRole('button', { name: /^Yopish$/ }).last().click();

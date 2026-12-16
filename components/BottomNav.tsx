@@ -27,11 +27,11 @@ export const BottomNav: React.FC<BottomNavProps> = ({ userRole, isSidebarOpen, s
        va «Barchasi» tugmasi ham chiqmasdi. */
     const allowedItems = visibleNavigation(userRole, accessControl);
 
-    /* Beshtadan ko'p bo'lsa — to'rttasi (`phoneNavigation`) va «Barchasi».
-       Bironta punkt yo'q bo'lsa ham «Barchasi» chiqadi: chiqish va til
-       tanlash o'sha panelda. */
-    const showMore = allowedItems.length > 5 || allowedItems.length === 0;
-    const visibleItems = showMore ? phoneNavigation(allowedItems) : allowedItems;
+    /* «Barchasi» DOIM chiqadi (2026-12-16): yuqoridagi ☰ olib tashlandi,
+       chiqish va til tanlash esa faqat shu panelda. Punkt 4 tadan oshsa —
+       to'rttasi pastda, qolgani «Barchasi» ichida. */
+    const showMore = true;
+    const visibleItems = phoneNavigation(allowedItems, 4, userRole);
 
     const isActive = (item: NavItemDef) => {
         if (item.id === 'patients') return location.pathname.startsWith('/patients');

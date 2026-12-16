@@ -70,7 +70,7 @@ test('kassir xizmat tanlab, protseduradan oldin to\'lovni qabul qiladi', async (
     await expect(modal.getByText('Jami')).toBeVisible({ timeout: 10_000 });
 
     // ── To'lash ────────────────────────────────────────────────────────
-    await modal.getByRole('button', { name: /^To'lovni qabul qilish$/ }).click();
+    await modal.getByRole('button', { name: /^(To'lovni|\d[\d\s]*) qabul qilish$/ }).click();
 
     /* Oyna yopiladi — to'lov o'tgani shundan bilinadi. Xato bo'lsa oyna
        ochiq qoladi va matn ko'rinadi. */

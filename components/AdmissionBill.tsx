@@ -189,12 +189,12 @@ export function AdmissionBill({ admission, billing, bedDays, clinic, canAdd, can
                 </span>
                 {billing.advance > 0 && (
                     <span className="text-sm text-primary-600 dark:text-primary-400">
-                        Avansda: <b className="tabular-nums">{formatNumber(billing.advance)}</b>
+                        {t('bill.advanceShort')} <b className="tabular-nums">{formatNumber(billing.advance)}</b>
                     </span>
                 )}
                 {isActive && admission.dailyRate > 0 && (
                     <span className="text-xs text-faint ml-auto">
-                        {t('inpatient.koyka')} {formatNumber(admission.dailyRate)}/kun
+                        {t('inpatient.koyka')} {formatNumber(admission.dailyRate)}{t('bill.perDay')}
                         {bedDays && bedDays.charged > 0 ? fill(t('inpatient.x_kun_yozildi'), bedDays.charged) : ''}
                     </span>
                 )}
@@ -206,8 +206,8 @@ export function AdmissionBill({ admission, billing, bedDays, clinic, canAdd, can
                     {Object.entries(billing.bySource).map(([src, v]) => (
                         <span key={src} className="text-[11px] text-muted">
                             {SOURCE_LABEL[src] || src}: <b className="tabular-nums">{formatNumber(v.total)}</b>
-                            {v.paid > 0 && v.paid < v.total ? fill(t('inpatient.tolandi_x'), formatNumber(v.paid)) : ''}
-                            {v.count > 1 ? fill(t('inpatient.x_ta'), v.count) : ''}
+                            {v.paid > 0 && v.paid < v.total ? ` ${fill(t('inpatient.tolandi_x'), formatNumber(v.paid))}` : ''}
+                            {v.count > 1 ? ` ${fill(t('inpatient.x_ta'), v.count)}` : ''}
                         </span>
                     ))}
                 </div>

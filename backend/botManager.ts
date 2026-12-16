@@ -8,6 +8,8 @@ import {
     notifyDoctorAppointment, notifyReception, cantComeText, receptionPerms, bookingRequestText,
 } from './ownerBot';
 import { tashkentDateStr } from './tashkentTime';
+import { createBookingRequest, freeSlots, worksOn, cleanName, bookingToday, bookingAddDays } from './onlineBooking';
+import { normalizeUzPhone } from '../shared/validation';
 
 /* MENYULAR (2026-11-27, dentalocal'dan): rahbar — hisobot, bugungi
    qabullar, zaxira nusxa; shifokor — bugungi va ertangi qabullar. */
@@ -21,7 +23,34 @@ const RECEPTION_MENU = [[{ text: '📅 Bugungi qabullar' }, { text: '🗓 Ertang
 const COMPLAINT_REPLY_MS = 30 * 60 * 1000;
 const awaitingComplaint = new Map<string, { complaintId: string; until: number }>();
 
+/* BAZADA YO'Q ODAM — BOT ORQALI YOZILISH (2026-12-16).
+   Ilgari raqami topilmagan odamga «klinika bilan bog'laning» deyilardi va
+   gap shu bilan tugardi — yangi bemorning klinika bilan birinchi aloqasi
+   rad javobi edi. Endi: ism → shifokor → kun → bo'sh vaqt → so'rov.
+   So'rov saytdagi bilan BIR funksiyadan o'tadi (`createBookingRequest`):
+   qisqa karta ochiladi, registrator Kalendarda «So'rovlar»da tasdiqlaydi,
+   rad etsa karta o'chadi. Begona odam bo'lgani uchun avtomatik tasdiq
+   yo'q — har doim so'rov. Holat xotirada, 30 daqiqa; karta faqat vaqt
+   tanlangandagina ochiladi (yarim yo'lda qolgan odam iz qoldirmaydi). */
+const GUEST_TTL_MS = 30 * 60 * 1000;
+const BOT_DAYS_AHEAD = 7;
+const guestBooking = new Map<string, { clinicId: string; phone: string; name?: string; until: number }>();
+const guestOf = (key: string) => {
+    const g = guestBooking.get(key);
+    if (!g) return null;
+    if (g.until < Date.now()) { guestBooking.delete(key); return null; }
+    return g;
+};
+const PATIENT_MENU = [
+    [{ text: "📅 Qabulga yozilish" }, { text: "⏰ Keyingi qabulim" }],
+    [{ text: "📋 Davolanish tarixim" }, { text: "💳 Mening hisobim" }],
+];
+
 class BotManager {
+    /** Bot yozuv yaratdi — ochiq ekranlar (Kalendar) yangilansin (server o'rnatadi) */
+    private changeHandler: ((clinicId: string) => void) | null = null;
+    public setChangeHandler(fn: (clinicId: string) => void) { this.changeHandler = fn; }
+
     private bots: Map<string, Telegraf> = new Map(); // token -> Telegraf
     private usageCount: Map<string, number> = new Map(); // token -> count of clinics
     private botUsernames: Map<string, string> = new Map(); // token -> username
@@ -335,6 +364,25 @@ class BotManager {
             });
 
             // 5. Contact Listener
+            /* Bazada yo'q odam: avval ism (karta shu ism bilan ochiladi) */
+            const askGuestName = (ctx: any, clinicName: string) => ctx.reply(
+                `Siz hali ${clinicName} bemorlari ro'yxatida yo'qsiz — hechqisi yo'q, shu yerning o'zida qabulga yozilasiz.\n\n` +
+                `✍️ Ism-familiyangizni yozing (masalan: Aliyev Bobur):`,
+                { reply_markup: { remove_keyboard: true } },
+            );
+
+            bot.action(/^gcl_(.+)$/, async (ctx) => {
+                const key = `${token}:${ctx.chat?.id}`;
+                const g = guestOf(key);
+                await ctx.answerCbQuery().catch(() => {});
+                if (!g) return ctx.reply("Vaqt o'tib ketdi. Iltimos, /start ni qaytadan bosing.");
+                const clinic = await prisma.clinic.findFirst({ where: { id: ctx.match[1], botToken: token }, select: { id: true, name: true } });
+                if (!clinic) return;
+                guestBooking.set(key, { ...g, clinicId: clinic.id, until: Date.now() + GUEST_TTL_MS });
+                await ctx.editMessageText(`🏥 ${clinic.name}`).catch(() => {});
+                await askGuestName(ctx, clinic.name);
+            });
+
             bot.on('contact', async (ctx) => {
                 const contact = ctx.message.contact;
                 const chatId = String(ctx.chat.id);
@@ -481,7 +529,22 @@ class BotManager {
                     }
 
                     if (!foundAny) {
-                        ctx.reply("❌ Kechirasiz, sizning telefon raqamingiz tizimda topilmadi. Iltimos, klinika bilan bog'laning.");
+                        /* Bazada yo'q — rad etmaymiz, qabulga yozilishni taklif qilamiz */
+                        const normalized = normalizeUzPhone(phone);
+                        if (!normalized || clinics.length === 0) {
+                            ctx.reply("❌ Kechirasiz, sizning telefon raqamingiz tizimda topilmadi. Iltimos, klinika bilan bog'laning.");
+                            return;
+                        }
+                        const key = `${token}:${chatId}`;
+                        if (clinics.length > 1) {
+                            guestBooking.set(key, { clinicId: '', phone: normalized, until: Date.now() + GUEST_TTL_MS });
+                            await ctx.reply("🏥 Qaysi klinikaga yozilmoqchisiz?", {
+                                reply_markup: { inline_keyboard: clinics.map(c => [{ text: c.name, callback_data: `gcl_${c.id}` }]) },
+                            });
+                            return;
+                        }
+                        guestBooking.set(key, { clinicId: clinics[0].id, phone: normalized, until: Date.now() + GUEST_TTL_MS });
+                        await askGuestName(ctx, clinics[0].name);
                     }
                 } catch (e) {
                     console.error("Contact handler error:", e);
@@ -577,14 +640,17 @@ class BotManager {
                     where: { telegramChatId: chatId, clinic: { botToken: token } },
                     include: { clinic: true }
                 });
-                
-                if (!patient) {
+                /* Bazada yo'q, lekin raqam va ismini bergan odam */
+                const guest = patient ? null : guestOf(`${token}:${chatId}`);
+                const clinicId = patient?.clinicId || (guest?.name ? guest.clinicId : '');
+
+                if (!clinicId) {
                     const msg = "❌ Siz bemor sifatida ulanmagansiz. Iltimos, /start buyrug'ini bering yoki raqamingizni yuboring.";
                     return ctx.callbackQuery ? ctx.answerCbQuery(msg, {show_alert: true}) : ctx.reply(msg);
                 }
 
                 const doctors = await prisma.doctor.findMany({
-                    where: { clinicId: patient.clinicId, status: 'Active' }
+                    where: { clinicId, status: 'Active' }
                 });
 
                 if (doctors.length === 0) {
@@ -607,81 +673,54 @@ class BotManager {
             bot.hears('📅 Qabulga yozilish', startBookingFlow);
             bot.action('start_booking', startBookingFlow);
 
+            /* Kunlar va bo'sh vaqtlar saytdagi qoida bilan (`freeSlots`):
+               shifokorning ish kunlari, soatlari, Toshkent vaqti. Ilgari bot
+               dam olish kunini ham taklif qilar va kompyuter soatiga qarardi. */
+            const doctorDayButtons = (doctor: any) => {
+                const today = bookingToday();
+                const rows: any[] = [];
+                for (let i = 0; i < BOT_DAYS_AHEAD; i++) {
+                    const iso = bookingAddDays(today, i);
+                    if (!worksOn(doctor, iso)) continue;
+                    const [y, m, d] = iso.split('-');
+                    const display = i === 0 ? "Bugun" : i === 1 ? "Ertaga" : `${d}.${m}.${y}`;
+                    rows.push([{ text: `📅 ${display}`, callback_data: `bdt_${doctor.id}_${iso}` }]);
+                }
+                return rows;
+            };
+            const backToDays = (doctorId: string) => [{ text: "⬅️ Boshqa kun", callback_data: `bdc_${doctorId}` }];
+
             bot.action(/^bdc_([^_]+)$/, async (ctx) => {
                 const doctorId = ctx.match[1];
-                const dateButtons = [];
-                const today = new Date();
-                
-                for(let i=0; i<7; i++) {
-                    const d = new Date(today);
-                    d.setDate(today.getDate() + i);
-                    
-                    const yyyy = d.getFullYear();
-                    const mm = String(d.getMonth() + 1).padStart(2, '0');
-                    const dd = String(d.getDate()).padStart(2, '0');
-                    const dateStr = `${yyyy}-${mm}-${dd}`;
-                    
-                    const display = i === 0 ? "Bugun" : i === 1 ? "Ertaga" : `${dd}.${mm}.${yyyy}`;
-                    
-                    dateButtons.push([{ text: `📅 ${display}`, callback_data: `bdt_${doctorId}_${dateStr}` }]);
+                const doctor = await prisma.doctor.findFirst({ where: { id: doctorId, status: 'Active', clinic: { botToken: token } } });
+                if (!doctor) return ctx.answerCbQuery("Shifokor topilmadi");
+                const dateButtons = doctorDayButtons(doctor);
+                if (dateButtons.length === 0) {
+                    return ctx.editMessageText("❌ Bu shifokor yaqin kunlarda qabul qilmaydi. Boshqa shifokorni tanlang.", {
+                        reply_markup: { inline_keyboard: [[{ text: "⬅️ Shifokorlar", callback_data: 'start_booking' }]] },
+                    });
                 }
-
                 ctx.editMessageText("🗓 Qaysi kunga yozilmoqchisiz?", {
-                    reply_markup: { inline_keyboard: dateButtons }
+                    reply_markup: { inline_keyboard: [...dateButtons, [{ text: "⬅️ Shifokorlar", callback_data: 'start_booking' }]] }
                 });
             });
 
             bot.action(/^bdt_([^_]+)_(.+)$/, async (ctx) => {
                 const doctorId = ctx.match[1];
                 const dateStr = ctx.match[2];
-                
-                const doctor = await prisma.doctor.findUnique({ where: { id: doctorId }, include: { clinic: true } });
+
+                const doctor = await prisma.doctor.findFirst({ where: { id: doctorId, clinic: { botToken: token } }, include: { clinic: true } });
                 if (!doctor) return ctx.answerCbQuery("Shifokor topilmadi");
 
-                const appointments = await prisma.appointment.findMany({
-                    where: { doctorId, date: dateStr, status: { notIn: ['Cancelled'] } }
+                const taken = await prisma.appointment.findMany({
+                    where: { doctorId, date: dateStr, status: { notIn: ['Cancelled'] } }, select: { time: true, duration: true },
                 });
-
-                const startHour = (doctor as any).startHour ?? doctor.clinic.startHour ?? 8;
-                const endHour = (doctor as any).endHour ?? doctor.clinic.endHour ?? 20;
-                
-                const availableSlots: string[] = [];
-                for(let h = startHour; h < endHour; h++) {
-                    for(let m of [0, 30]) {
-                        const timeStr = `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`;
-                        const slotStartMins = h * 60 + m;
-                        
-                        let isOverlap = false;
-                        for(const appt of appointments) {
-                            const [ah, am] = appt.time.split(':').map(Number);
-                            const apptStartMins = ah * 60 + am;
-                            const apptEndMins = apptStartMins + (appt.duration || 30);
-                            
-                            if (slotStartMins >= apptStartMins && slotStartMins < apptEndMins) {
-                                isOverlap = true;
-                                break;
-                            }
-                        }
-                        
-                        const today = new Date();
-                        const yyyy = today.getFullYear();
-                        const mm = String(today.getMonth() + 1).padStart(2, '0');
-                        const dd = String(today.getDate()).padStart(2, '0');
-                        if (dateStr === `${yyyy}-${mm}-${dd}`) {
-                            const currentMins = today.getHours() * 60 + today.getMinutes();
-                            if (slotStartMins <= currentMins) {
-                                isOverlap = true;
-                            }
-                        }
-
-                        if (!isOverlap) {
-                            availableSlots.push(timeStr);
-                        }
-                    }
-                }
+                const availableSlots = freeSlots({ doctor: doctor as any, clinic: doctor.clinic as any, date: dateStr, taken });
 
                 if (availableSlots.length === 0) {
-                    return ctx.editMessageText("❌ Bu kunda bo'sh vaqtlar qolmagan. Boshqa kunni tanlang.");
+                    return ctx.editMessageText("❌ Bu kunda bo'sh vaqtlar qolmagan. Boshqa kunni tanlang.", {
+                        reply_markup: { inline_keyboard: [backToDays(doctorId)] },
+                    });
                 }
 
                 const buttons = [];
@@ -693,11 +732,48 @@ class BotManager {
                     }
                     buttons.push(row);
                 }
+                buttons.push(backToDays(doctorId));
 
                 ctx.editMessageText(`🗓 ${dateStr} sanasi uchun bo'sh vaqtlarni tanlang:`, {
                     reply_markup: { inline_keyboard: buttons }
                 });
             });
+
+            /* Bazada yo'q odam vaqtni tanladi — saytdagi kabi so'rov */
+            const bookAsGuest = async (ctx: any, key: string, chatId: string, g: { clinicId: string; phone: string; name?: string }, doctorId: string, dateStr: string, timeStr: string) => {
+                const doctor = await prisma.doctor.findFirst({ where: { id: doctorId, clinicId: g.clinicId, status: 'Active' } });
+                const clinic = await prisma.clinic.findUnique({ where: { id: g.clinicId } });
+                if (!doctor || !clinic || !g.name) return ctx.answerCbQuery("Shifokor topilmadi.");
+                const r = await createBookingRequest(prisma, {
+                    clinic, doctor: doctor as any, name: g.name, phone: g.phone, date: dateStr, time: timeStr,
+                    source: 'bot', telegramChatId: chatId,
+                });
+                if ('error' in r) {
+                    if (r.error === 'taken') {
+                        return ctx.editMessageText("❌ Kechirasiz, bu vaqt hozirgina band bo'ldi. Boshqa vaqt tanlang.", {
+                            reply_markup: { inline_keyboard: [backToDays(doctorId)] },
+                        });
+                    }
+                    guestBooking.delete(key);
+                    return ctx.editMessageText(r.error === 'tooManyOpen'
+                        ? "📝 Sizda tasdiq kutayotgan so'rov bor. Klinika siz bilan bog'lanadi."
+                        : "Bugun so'rovlar ko'p. Iltimos, klinikaga qo'ng'iroq qiling." + (clinic.phone ? `\n📞 ${clinic.phone}` : ''));
+                }
+                guestBooking.delete(key);
+                this.changeHandler?.(clinic.id);
+                void notifyReception(prisma, (cid, chat, html) => this.sendHtml(cid, chat, html), clinic.id,
+                    showPhone => bookingRequestText({
+                        patientName: r.appt.patientName, date: dateStr, time: timeStr,
+                        doctorName: r.appt.doctorName, notes: `+${g.phone}${r.createdPatient ? ' · yangi bemor' : ''}`,
+                    }, showPhone, 'bot'));
+                await ctx.editMessageText(
+                    `📝 So'rovingiz qabul qilindi.\n\n👨‍⚕️ Shifokor: ${r.appt.doctorName}\n📅 Sana: ${dateStr}\n⏰ Vaqt: ${timeStr}\n\n` +
+                    `Registratura tasdiqlagach shu yerga xabar keladi.` + (clinic.phone ? `\n📞 ${clinic.phone}` : ''),
+                );
+                await ctx.reply("Endi qabullaringiz va hisobingizni shu botdan ko'rasiz.", {
+                    reply_markup: { keyboard: PATIENT_MENU, resize_keyboard: true },
+                });
+            };
 
             bot.action(/^btm_([^_]+)_([^_]+)_(.+)$/, async (ctx) => {
                 if (!ctx.chat) return;
@@ -710,8 +786,13 @@ class BotManager {
                     where: { telegramChatId: chatId, clinic: { botToken: token } },
                     include: { clinic: true }
                 });
-                
-                if (!patient) return ctx.answerCbQuery("Siz tizimda topilmadingiz.");
+
+                if (!patient) {
+                    const key = `${token}:${chatId}`;
+                    const g = guestOf(key);
+                    if (g?.name) return bookAsGuest(ctx, key, chatId, g, doctorId, dateStr, timeStr);
+                    return ctx.answerCbQuery("Siz tizimda topilmadingiz. /start ni bosing.", { show_alert: true });
+                }
 
                 const doctor = await prisma.doctor.findUnique({ where: { id: doctorId } });
                 if (!doctor) return ctx.answerCbQuery("Shifokor topilmadi.");
@@ -1053,6 +1134,22 @@ class BotManager {
                     console.error("Rating save error:", e);
                     await ctx.answerCbQuery("Xatolik yuz berdi.");
                 }
+            });
+
+            /* Bazada yo'q odam ism yozdi → shifokorlar ro'yxati.
+               Faqat ism kutilayotganda; aks holda keyingi ishlovchiga. */
+            bot.on(message('text'), async (ctx, next) => {
+                const key = `${token}:${ctx.chat.id}`;
+                const g = guestOf(key);
+                if (!g || g.name || !g.clinicId || ctx.message.text.startsWith('/')) return next();
+                const name = cleanName(ctx.message.text);
+                if (name.length < 2 || /\d/.test(name)) {
+                    await ctx.reply("Iltimos, ism-familiyangizni harflar bilan yozing (masalan: Aliyev Bobur):");
+                    return;
+                }
+                guestBooking.set(key, { ...g, name, until: Date.now() + GUEST_TTL_MS });
+                await ctx.reply(`Rahmat, ${name.split(' ')[0]}! 👍`);
+                await startBookingFlow(ctx);
             });
 
             /* Past bahodan keyingi matn — shikoyat matni. ENG OXIRIDA: boshqa

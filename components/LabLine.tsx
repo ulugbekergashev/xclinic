@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Printer, Barcode, Volume2 } from 'lucide-react';
-import { Card } from './Common';
+import { Check, Barcode, Volume2 } from 'lucide-react';
 import { LabOrder, LabTest } from '../types';
 import { useLanguage, fill } from '../context/LanguageContext';
 import { initialsOf } from '../utils/flow';
@@ -47,7 +46,11 @@ interface Props {
 
 type Paid = { paid?: boolean | null; due?: number | null };
 
-const TAB = 'absolute -top-2.5 left-5 inline-flex items-center gap-1.5 h-[18px] px-2 rounded-md bg-surface text-[10.5px] font-extrabold uppercase tracking-wider whitespace-nowrap';
+/* Ustun: oddiy oq karta, sarlavhada kichik rangli nuqta (2026-11-29).
+   Ilgari uchta rangli quti (amber/sky/yashil) va KATTA HARFLI yorliq edi. */
+const COL = 'card min-w-0 p-3 flex flex-col gap-2';
+const HEAD = 'flex items-center gap-2 px-1 pb-1 text-sm font-semibold text-ink';
+const hhmm = (iso: string) => { const d = new Date(iso); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
 /* Probirka qopqog'ining rangi — NAMUNA TURI (tahlil katalogidagi maydon).
    Laboratoriyada ham shunday: qopqoq rangi ichida nima borligini bildiradi. */
@@ -117,27 +120,20 @@ export const LabLine: React.FC<Props> = ({ orders, tests, busy, onCollect, onOpe
     const today = new Date().toDateString();
     const ready = orders.filter(o => o.status === 'Completed' && dayKey(o.completedAt) === today)
         .sort((a, b) => Number(!!a.seenByDoctorAt) - Number(!!b.seenByDoctorAt) || +new Date(b.completedAt || 0) - +new Date(a.completedAt || 0));
-    const unseen = ready.filter(o => !o.seenByDoctorAt).length;
 
-    /* Tish laboratoriyasi ishida tahlillar yo'q — turi va materiali bor
-       (jurnaldagi bilan bir xil qoida, audit XC-28). Ilgari bu yerda «—» edi. */
-    const testsOf = (o: LabOrder) => (o.items || []).map(i => i.testName).join(' · ')
-        || [(o as any).orderType, (o as any).material].filter(Boolean).join(' · ')
-        || '—';
+    const testsOf = (o: LabOrder) => (o.items || []).map(i => i.testName).join(' · ') || '—';
     return (
-        <Card className="p-5 sm:p-6">
             <section aria-labelledby="lab-line-title">
-                {/* Sarlavha yonidagi izoh olib tashlandi (2026-11-20): u uchta
-                    ustun sarlavhasidagi sonlarni takrorlardi. Muddati o'tgani —
-                    shtativning o'zida qizil bilan. */}
-                <h2 id="lab-line-title" className="text-lg font-black text-ink">{t('labline.title')}</h2>
+                {/* Ko'rinadigan sarlavha va tashqi karta olib tashlandi (2026-11-29):
+                    sahifaning o'zi laboratoriya, ustunlar o'zini aytadi */}
+                <h2 id="lab-line-title" className="sr-only">{t('labline.title')}</h2>
 
-                <div className="mt-7 grid grid-cols-1 gap-y-7 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,1fr)] xl:gap-x-5">
+                <div className="grid grid-cols-1 gap-3 xl:items-start xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,1fr)]">
                     {/* ── 1. Proba olish ── */}
-                    <div className="relative min-w-0 rounded-[22px] border-[1.5px] border-amber-200/80 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/20 px-3 pt-[18px] pb-3">
-                        <span className={`${TAB} text-amber-700 dark:text-amber-300`}>{fill(t('labline.sample'), waiting.length)}</span>
+                    <div className={COL}>
+                        <p className={HEAD}><span aria-hidden="true" className="w-2 h-2 rounded-full bg-amber-500" />{fill(t('labline.sample'), waiting.length)}</p>
                         {waiting.length === 0 && (
-                            <p className="px-2 py-5 text-sm font-semibold text-muted">{t('labline.sampleNone')}</p>
+                            <p className="px-1 py-4 text-sm text-muted">{t('labline.sampleNone')}</p>
                         )}
                         {(waiting.length > 0 || (showStale && stale.length > 0)) && (
                             <ul className="flex flex-col gap-2">
@@ -146,12 +142,12 @@ export const LabLine: React.FC<Props> = ({ orders, tests, busy, onCollect, onOpe
                                     const waited = (now - +new Date(o.orderedAt)) / 60_000;
                                     const stale = waited > 60 * 24;
                                     const calledText = o.calledAt
-                                        ? fill(t('roomq.called'), new Date(o.calledAt).toLocaleTimeString('uz-UZ', { hour: '2-digit', minute: '2-digit', hour12: false }))
+                                        ? fill(t('roomq.called'), hhmm(o.calledAt))
                                         : '';
                                     return (
-                                        <li key={o.id} className="flex items-center gap-3 pl-2.5 pr-2.5 py-2.5 rounded-2xl border-[1.5px] border-line bg-surface">
+                                        <li key={o.id} className="flex items-center gap-3 px-2.5 py-2 rounded-xl border border-line bg-surface">
                                             {/* Navbatdagi o'rni — avatar burchagida (birinchisi ko'k) */}
-                                            <span className={`relative shrink-0 w-10 h-10 rounded-full border-[2.5px] ${o.priority === 'Urgent' ? 'border-red-400' : 'border-amber-400'} bg-surface text-ink text-xs font-extrabold inline-flex items-center justify-center`}>
+                                            <span className={`relative shrink-0 w-9 h-9 rounded-full ${o.priority === 'Urgent' ? 'ring-2 ring-red-400' : ''} bg-elevated text-ink text-xs font-bold inline-flex items-center justify-center`}>
                                                 {initialsOf(o.patientName)}
                                                 {!stale && (
                                                     <span aria-label={fill(t('roomq.position'), index + 1)} className={`absolute -top-1.5 -right-2 min-w-[20px] h-5 px-1 rounded-full border-2 border-surface text-[10.5px] font-black leading-4 text-center text-white ${index === 0 ? 'bg-primary-600' : 'bg-slate-400 dark:bg-slate-600'}`}>
@@ -162,7 +158,7 @@ export const LabLine: React.FC<Props> = ({ orders, tests, busy, onCollect, onOpe
                                             <span className="min-w-0 flex-1 flex flex-col leading-snug">
                                                 <span className="flex items-center gap-1.5 min-w-0">
                                                     {o.ticket && <span className="shrink-0 h-5 px-1.5 rounded bg-ink text-surface text-[11px] font-black tabular-nums leading-5">{o.ticket}</span>}
-                                                    <span className="text-sm font-extrabold text-ink truncate">{o.patientName}</span>
+                                                    <span className="text-sm font-semibold text-ink truncate">{o.patientName}</span>
                                                 </span>
                                                 <span className="flex items-center gap-1.5 min-w-0">
                                                     <span aria-hidden="true" className="shrink-0 flex gap-0.5">
@@ -172,8 +168,8 @@ export const LabLine: React.FC<Props> = ({ orders, tests, busy, onCollect, onOpe
                                                     </span>
                                                     <span className="text-xs text-muted truncate">{testsOf(o)}</span>
                                                 </span>
-                                                <span className="text-[11px] font-extrabold truncate">
-                                                    <span className={stale ? 'text-amber-700 dark:text-amber-400' : 'text-muted'}>{fill(t('labline.waited'), span(waited))}</span>
+                                                <span className="text-xs font-medium truncate">
+                                                    <span className={stale ? 'text-amber-700 dark:text-amber-400' : 'text-faint'}>{fill(t('labline.waited'), span(waited))}</span>
                                                     {o.priority === 'Urgent' && <span className="text-red-600 dark:text-red-400"> · {t('lab.urgent')}</span>}
                                                     {calledText && <span className="text-primary-700 dark:text-primary-300"> · {calledText}</span>}
                                                     {pay.paid === false && (
@@ -185,20 +181,22 @@ export const LabLine: React.FC<Props> = ({ orders, tests, busy, onCollect, onOpe
                                                 <button type="button" onClick={() => onCall(o)} disabled={busy}
                                                     title={o.ticket ? (o.calledAt ? t('flow.recall') : t('flow.call')) : `${t('flow.call')} — ${t('roomq.noTicket')}`}
                                                     aria-label={`${o.patientName}: ${o.calledAt ? t('flow.recall') : t('flow.call')}`}
-                                                    className="shrink-0 h-9 w-9 rounded-xl border border-line bg-surface text-muted hover:text-primary-600 hover:border-primary-400 inline-flex items-center justify-center disabled:opacity-50">
+                                                    className="shrink-0 h-9 w-9 rounded-lg border border-line bg-surface text-muted hover:text-primary-600 hover:border-primary-400 inline-flex items-center justify-center disabled:opacity-50">
                                                     <Volume2 className="w-4 h-4" />
                                                 </button>
                                             )}
                                             {onLabel && (
                                                 <button type="button" onClick={() => onLabel(o)} disabled={busy}
                                                     title={t('lab.label.print')} aria-label={`${o.patientName}: ${t('lab.label.print')}`}
-                                                    className="shrink-0 h-9 w-9 rounded-xl border border-line bg-surface text-muted hover:text-primary-600 hover:border-primary-400 inline-flex items-center justify-center disabled:opacity-50">
+                                                    className="shrink-0 h-9 w-9 rounded-lg border border-line bg-surface text-muted hover:text-primary-600 hover:border-primary-400 inline-flex items-center justify-center disabled:opacity-50">
                                                     <Barcode className="w-4 h-4" />
                                                 </button>
                                             )}
                                             <button type="button" onClick={() => onCollect(o)} disabled={busy}
                                                 aria-label={`${o.patientName}: ${t('labline.taken')}`}
-                                                className="shrink-0 h-9 px-3 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-xs font-extrabold transition-colors disabled:opacity-50">
+                                                className={`shrink-0 h-9 px-3 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 ${index === 0
+                                                    ? 'bg-primary-600 hover:bg-primary-700 text-white'
+                                                    : 'border border-line bg-surface text-ink hover:border-primary-400'}`}>
                                                 {t('labline.taken')}
                                             </button>
                                         </li>
@@ -208,7 +206,7 @@ export const LabLine: React.FC<Props> = ({ orders, tests, busy, onCollect, onOpe
                         )}
                         {stale.length > 0 && (
                             <button type="button" onClick={() => setShowStale(v => !v)} aria-expanded={showStale}
-                                className="mt-2 px-1 text-xs font-bold text-amber-700 dark:text-amber-400 hover:underline">
+                                className="px-1 text-left text-xs font-medium text-amber-700 dark:text-amber-400 hover:underline">
                                 {fill(t('zones.lab.stale'), stale.length)} — {showStale ? t('labline.hide') : t('labline.show')}
                             </button>
                         )}
@@ -216,18 +214,18 @@ export const LabLine: React.FC<Props> = ({ orders, tests, busy, onCollect, onOpe
 
 
                     {/* ── 2. Ishlanmoqda ── */}
-                    <div className="relative min-w-0 rounded-[22px] border-[1.5px] border-sky-200 dark:border-sky-900/60 bg-sky-50/60 dark:bg-sky-950/20 px-3 pt-[18px] pb-3 flex flex-col gap-2">
-                        <span className={`${TAB} text-sky-700 dark:text-sky-300`}>{fill(t('labline.working'), tubeCount)}</span>
+                    <div className={COL}>
+                        <p className={HEAD}><span aria-hidden="true" className="w-2 h-2 rounded-full bg-sky-500" />{fill(t('labline.working'), tubeCount)}</p>
                         {racks.length === 0 ? (
-                            <p className="px-2 py-5 text-sm font-semibold text-muted">{t('labline.workingNone')}</p>
+                            <p className="px-1 py-4 text-sm text-muted">{t('labline.workingNone')}</p>
                         ) : racks.map(r => {
                             const late = r.tubes.filter(x => !x.done && x.left < 0).length;
                             return (
-                                <div key={r.sample} className="rounded-2xl border-[1.5px] border-line bg-surface px-3 pt-2.5 pb-3">
-                                    <p className="flex items-center gap-2 text-xs font-extrabold text-ink">
+                                <div key={r.sample} className="rounded-xl border border-line bg-surface px-3 pt-2.5 pb-3">
+                                    <p className="flex items-center gap-2 text-xs font-semibold text-ink">
                                         <span aria-hidden="true" className={`w-2.5 h-2.5 rounded-full ${capOf(r.sample)}`} />
                                         {r.sample}
-                                        <span className="font-semibold text-muted">{fill(t('labline.tubes'), r.tubes.filter(x => !x.done).length)}</span>
+                                        <span className="font-normal text-muted">{fill(t('labline.tubes'), r.tubes.filter(x => !x.done).length)}</span>
                                         {late > 0 && <span className="ml-auto text-red-600 dark:text-red-400">{fill(t('labline.late'), late)}</span>}
                                     </p>
                                     <div className="mt-2.5 flex flex-wrap gap-x-2 gap-y-3">
@@ -248,8 +246,8 @@ export const LabLine: React.FC<Props> = ({ orders, tests, busy, onCollect, onOpe
                                                             ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-400/40'
                                                             : isLate ? 'border-red-300 dark:border-red-800 bg-red-400/50' : 'border-sky-300 dark:border-sky-700 bg-sky-400/40'}`} />
                                                     </span>
-                                                    <span className="w-full text-center text-[10.5px] leading-tight font-extrabold text-ink truncate">{initialsOf(x.order.patientName)} · {x.name}</span>
-                                                    <span className={`w-full text-center text-[10px] leading-tight font-bold truncate ${unpaid ? 'text-amber-700 dark:text-amber-400' : isLate ? 'text-red-600 dark:text-red-400' : x.done ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted'}`}>{state}</span>
+                                                    <span className="w-full text-center text-[10.5px] leading-tight font-semibold text-ink truncate">{initialsOf(x.order.patientName)} · {x.name}</span>
+                                                    <span className={`w-full text-center text-[10px] leading-tight font-medium truncate ${unpaid ? 'text-amber-700 dark:text-amber-400' : isLate ? 'text-red-600 dark:text-red-400' : x.done ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted'}`}>{state}</span>
                                                 </button>
                                             );
                                         })}
@@ -261,50 +259,44 @@ export const LabLine: React.FC<Props> = ({ orders, tests, busy, onCollect, onOpe
 
 
                     {/* ── 3. Tayyor ── */}
-                    <div className="relative min-w-0 rounded-[22px] border-[1.5px] border-emerald-200 dark:border-emerald-900/50 bg-emerald-50/60 dark:bg-emerald-950/20 px-3 pt-[18px] pb-3">
-                        <span className={`${TAB} text-emerald-700 dark:text-emerald-300`}>{fill(t('labline.ready'), ready.length)}</span>
+                    <div className={COL}>
+                        <p className={HEAD}><span aria-hidden="true" className="w-2 h-2 rounded-full bg-emerald-500" />{fill(t('labline.ready'), ready.length)}</p>
                         {ready.length === 0 ? (
-                            <p className="px-2 py-5 text-sm font-semibold text-muted">{t('labline.readyNone')}</p>
+                            <p className="px-1 py-4 text-sm text-muted">{t('labline.readyNone')}</p>
                         ) : (
                             <ul className="flex flex-col gap-2">
-                                {ready.map(o => (
-                                    <li key={o.id}>
-                                        <button type="button" onClick={() => onOpen(o)}
-                                            className="w-full flex items-center gap-3 pl-2.5 pr-3 py-2.5 rounded-2xl border-[1.5px] border-line bg-surface hover:border-emerald-300 dark:hover:border-emerald-700 text-left transition-colors">
-                                            <span aria-hidden="true" className={`shrink-0 w-7 h-9 rounded border-[1.5px] inline-flex items-center justify-center ${o.seenByDoctorAt
-                                                ? 'border-emerald-400/70 bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400'
-                                                : 'border-amber-400 bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300'}`}>
-                                                <Check className="w-3.5 h-3.5" strokeWidth={3.2} />
-                                            </span>
-                                            <span className="min-w-0 flex-1 flex flex-col leading-snug">
-                                                <span className="text-sm font-extrabold text-ink truncate">{o.patientName}</span>
-                                                <span className="text-xs text-muted truncate">{testsOf(o)}</span>
-                                                {verifyRequired && !o.verifiedAt ? (
-                                                    <span className="text-[11px] font-extrabold truncate text-amber-700 dark:text-amber-400">
-                                                        {t('lab.verify.waiting')}{o.doctorName ? ` · ${o.doctorName}` : ''}
-                                                    </span>
-                                                ) : (
-                                                    <span className={`text-[11px] font-extrabold truncate ${o.seenByDoctorAt ? 'text-muted' : 'text-amber-700 dark:text-amber-400'}`}>
-                                                        {o.seenByDoctorAt ? t('labline.seen') : t('labline.unseen')}{o.doctorName ? ` · ${o.doctorName}` : ''}
-                                                    </span>
-                                                )}
-                                            </span>
-                                            <Printer aria-hidden="true" className="shrink-0 w-4 h-4 text-faint" />
-                                        </button>
-                                    </li>
-                                ))}
+                                {ready.map(o => {
+                                    /* «Ko'rdim» faqat qabul varag'idan qo'yiladi — qabulsiz (tashqi)
+                                       yo'llanmada bu belgi hech qachon o'chmasdi. Shuning uchun u
+                                       faqat qabuldagi yo'llanmada; tashqisida — kim yuborgani. */
+                                    const status = verifyRequired && !o.verifiedAt
+                                        ? { text: t('lab.verify.waiting'), warn: true }
+                                        : o.visitId
+                                            ? { text: o.seenByDoctorAt ? t('labline.seen') : t('labline.unseen'), warn: !o.seenByDoctorAt }
+                                            : { text: o.doctorName || '', warn: false };
+                                    return (
+                                        <li key={o.id}>
+                                            <button type="button" onClick={() => onOpen(o)}
+                                                className="w-full flex items-center gap-3 px-2.5 py-2 rounded-xl border border-line bg-surface hover:border-emerald-300 dark:hover:border-emerald-700 text-left transition-colors">
+                                                <span aria-hidden="true" className="shrink-0 w-7 h-7 rounded-full bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 inline-flex items-center justify-center">
+                                                    <Check className="w-3.5 h-3.5" strokeWidth={3} />
+                                                </span>
+                                                <span className="min-w-0 flex-1 flex flex-col leading-snug">
+                                                    <span className="text-sm font-semibold text-ink truncate">{o.patientName}</span>
+                                                    <span className="text-xs text-muted truncate">{testsOf(o)}</span>
+                                                    {status.text && (
+                                                        <span className={`text-xs font-medium truncate ${status.warn ? 'text-amber-700 dark:text-amber-400' : 'text-faint'}`}>{status.text}</span>
+                                                    )}
+                                                </span>
+                                            </button>
+                                        </li>
+                                    );
+                                })}
                             </ul>
-                        )}
-                        {unseen > 0 && <p className="mt-2 px-1 text-xs font-semibold text-amber-700 dark:text-amber-400">{fill(t('labline.unseenCount'), unseen)}</p>}
-                        {verifyRequired && ready.some(o => !o.verifiedAt) && (
-                            <p className="mt-1 px-1 text-xs font-semibold text-amber-700 dark:text-amber-400">
-                                {fill(t('lab.verify.waitingCount'), ready.filter(o => !o.verifiedAt).length)}
-                            </p>
                         )}
                     </div>
                 </div>
             </section>
-        </Card>
     );
 };
 

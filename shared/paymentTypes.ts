@@ -130,29 +130,87 @@ export function partsOf(net: number, s: PayState, types: PaymentType[]): PayPart
  * Taqsimlab bo'lmasa (chegara yetmaydi) — `null`: to'lov tugmasi o'chadi.
  */
 /** Qatorlarga taqsimlab bo'ladigan eng katta chegirma (har qator: chegara% va kamida 1 so'm qoladi) */
-export function maxLineDiscount(lines: { gross: number }[], limitPct: number): number {
-    return lines.reduce((s, l) => s + Math.max(0, Math.min(Math.floor((l.gross * Math.max(0, limitPct)) / 100 + 1e-9), l.gross - 1)), 0);
+export function maxLineDiscount(lines: { gross: number; cap?: number }[], limitPct: number): number {
+    return lines.reduce((s, l) => s + Math.max(0, l.cap !== undefined
+        ? Math.min(l.cap, l.gross - 1)
+        : Math.min(Math.floor((l.gross * Math.max(0, limitPct)) / 100 + 1e-9), l.gross - 1)), 0);
 }
 
-export function distributeDiscount(lines: { key: string; gross: number }[], discount: number, limitPct: number): Record<string, number> | null {
+export function distributeDiscount(lines: { key: string; gross: number; cap?: number }[], discount: number, limitPct: number): Record<string, number> | null {
     const out: Record<string, number> = {};
     if (!(discount > 0)) return out;
     const total = lines.reduce((s, l) => s + l.gross, 0);
     if (!(total > 0)) return null;
-    const cap = (g: number) => Math.max(0, Math.min(Math.floor((g * Math.max(0, limitPct)) / 100 + 1e-9), g - 1));
-    const raw = lines.map(l => ({ key: l.key, g: l.gross, exact: (discount * l.gross) / total }));
+    /* Qator chegarasi: chegara% va kamida 1 so'm qoladi; `cap` berilsa — u (masalan,
+       avval berilgan chegirma ayirilgan qarz qatori) */
+    const capOfLine = (l: { gross: number; cap?: number }) => Math.max(0, l.cap !== undefined
+        ? Math.min(l.cap, l.gross - 1)
+        : Math.min(Math.floor((l.gross * Math.max(0, limitPct)) / 100 + 1e-9), l.gross - 1));
+    const raw = lines.map(l => ({ key: l.key, g: l.gross, c: capOfLine(l), exact: (discount * l.gross) / total }));
     let given = 0;
-    for (const r of raw) { const d = Math.min(Math.floor(r.exact), cap(r.g)); out[r.key] = d; given += d; }
+    for (const r of raw) { const d = Math.min(Math.floor(r.exact), r.c); out[r.key] = d; given += d; }
     let left = discount - given;
     const order = [...raw].sort((a, b) => (b.exact - Math.floor(b.exact)) - (a.exact - Math.floor(a.exact)));
     for (let pass = 0; left > 0 && pass < 2; pass++) {
         for (const r of order) {
             if (left <= 0) break;
-            const room = cap(r.g) - out[r.key];
+            const room = r.c - out[r.key];
             if (room <= 0) continue;
             const add = pass === 0 ? 1 : Math.min(room, left);
             out[r.key] += add; left -= add;
         }
     }
     return left > 0 ? null : out;
+}
+
+/* ─── YAGONA TO'LOV BLOKI (PaymentBox) — 2026-11-29 ──────────────────────────
+   Egasi: «nimaga bir xil emas to'lov tizimi?» — yangi xizmat oynasi va qarz
+   oynasi ikki xil edi. Endi ikkalasi ham shu hisobdan foydalanadi (DentaCRM'dagi
+   kabi): chegirma (foiz/summa) → to'lanayotgan summa ↔ qolgan qarz → usullar
+   (asosiysiga qoldiq) → naqd uchun qaytim. */
+
+export interface BoxState {
+    typeId: string;
+    /** Qo'shimcha usullar — asosiysiga qolgani tushadi */
+    extras: { typeId: string; amount: string }[];
+    discount: { mode: 'pct' | 'sum'; value: string };
+    /** To'lanayotgan summa; null — chegirmadan keyingi jamiga teng (o'zi yuradi) */
+    paid: string | null;
+    given: string;
+}
+export const EMPTY_BOX: BoxState = { typeId: 'cash', extras: [], discount: { mode: 'pct', value: '' }, paid: null, given: '' };
+
+/** Avansdan to'lash — bemorda avans bo'lsa tugmalar qatoriga qo'shiladi */
+export const BALANCE_TYPE: PaymentType = { id: 'balance', label: 'Avansdan', base: 'Cash' as PaymentBase };
+
+export interface BoxResult {
+    discount: number;
+    net: number;
+    paid: number;
+    debt: number;
+    parts: { method: string; label: string; amount: number }[];
+    cashPart: number;
+    /** Tugmani to'sadigan sabab (kalit) yoki null */
+    problem: null | 'nothing' | 'over' | 'splitTooBig' | 'balanceShort';
+}
+
+export function computeBox(gross: number, s: BoxState, types: PaymentType[], limitPct: number, maxDiscount: number, balance = 0): BoxResult {
+    const discount = discountOf(gross, s.discount.value ? s.discount : null, limitPct, maxDiscount);
+    const net = Math.max(0, gross - discount);
+    const paid = s.paid === null ? net : Math.max(0, Math.round(parseSom(s.paid)));
+    const debt = Math.max(0, net - paid);
+    const resolve = (id: string) => (id === 'balance'
+        ? { method: 'Balance', label: BALANCE_TYPE.label }
+        : (() => { const t = types.find(x => x.id === id) || types[0]; return { method: t?.base || 'Cash', label: t?.label || 'Naqd' }; })());
+    const extras = s.extras.map(e => ({ ...resolve(e.typeId), amount: Math.max(0, Math.round(parseSom(e.amount))) })).filter(e => e.amount > 0);
+    const extraSum = extras.reduce((a, e) => a + e.amount, 0);
+    const main = paid - extraSum;
+    const parts = [...(main > 0 ? [{ ...resolve(s.typeId), amount: main }] : []), ...extras];
+    const cashPart = parts.filter(p => p.method === 'Cash').reduce((a, p) => a + p.amount, 0);
+    const fromBalance = parts.filter(p => p.method === 'Balance').reduce((a, p) => a + p.amount, 0);
+    const problem: BoxResult['problem'] = paid <= 0 ? 'nothing'
+        : paid > net ? 'over'
+            : main < 0 ? 'splitTooBig'
+                : fromBalance > balance ? 'balanceShort' : null;
+    return { discount, net, paid, debt, parts, cashPart, problem };
 }

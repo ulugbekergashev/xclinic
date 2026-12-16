@@ -126,17 +126,23 @@ export interface KpiItem {
     hint?: React.ReactNode;
 }
 
-export const KpiStrip: React.FC<{ items: KpiItem[]; footer?: React.ReactNode }> = ({ items, footer }) => (
+export const KpiStrip: React.FC<{ items: KpiItem[]; footer?: React.ReactNode }> = ({ items, footer }) => {
+    /* 3 katak telefonda — uch QATOR: chapda nom, o'ngda summa, ostida izoh.
+       Ilgari har biri ~100px baland alohida blok edi va uchtasi ekranning
+       yarmini olib, asosiy ro'yxatni (masalan, «To'lov kutmoqda») pastga
+       itarardi (2026-12-16). */
+    const rows = items.length === 3;
+    return (
     <div className="card overflow-hidden">
         {/* 3 katak: telefonda bittadan (2 ustunda bo'sh kulrang katak qolardi) */}
         <div className={`grid ${items.length === 3 ? 'grid-cols-1 sm:grid-cols-3' : `grid-cols-2 ${items.length >= 4 ? 'xl:grid-cols-4' : 'lg:grid-cols-3'}`} gap-px bg-line-soft`}>
             {items.map(it => (
-                <div key={it.key} data-kpi={it.key} className="bg-surface px-4 py-3 sm:px-5 sm:py-4 min-w-0">
+                <div key={it.key} data-kpi={it.key} className={`bg-surface px-4 py-3 sm:px-5 sm:py-4 min-w-0 ${rows ? 'max-sm:flex max-sm:flex-wrap max-sm:items-baseline max-sm:justify-between max-sm:gap-x-3 max-sm:py-2.5' : ''}`}>
                     <div className="flex items-center gap-2 min-h-[20px]">
                         <p className="text-[13px] font-medium text-muted truncate">{it.label}</p>
                     </div>
-                    <div className="mt-1.5 flex items-baseline gap-2 flex-wrap">
-                        <p data-kpi-value className={`text-[22px] leading-7 sm:text-[26px] sm:leading-8 font-semibold tracking-tight tabular-nums whitespace-nowrap ${it.tone === 'ok'
+                    <div className={`mt-1.5 flex items-baseline gap-2 flex-wrap ${rows ? 'max-sm:mt-0' : ''}`}>
+                        <p data-kpi-value className={`${rows ? 'max-sm:text-[19px]' : ''} text-[22px] leading-7 sm:text-[26px] sm:leading-8 font-semibold tracking-tight tabular-nums whitespace-nowrap ${it.tone === 'ok'
                             ? 'text-success-700 dark:text-success-300'
                             : it.tone === 'bad' ? 'text-danger-600 dark:text-danger-300'
                                 : it.tone === 'warn' ? 'text-warning-700 dark:text-warning-300'
@@ -146,13 +152,14 @@ export const KpiStrip: React.FC<{ items: KpiItem[]; footer?: React.ReactNode }> 
                         </p>
                         {it.delta}
                     </div>
-                    {it.hint && <div className="mt-1 text-[12px] text-faint leading-snug">{it.hint}</div>}
+                    {it.hint && <div className={`mt-1 text-[12px] text-faint leading-snug ${rows ? 'max-sm:basis-full max-sm:mt-0' : ''}`}>{it.hint}</div>}
                 </div>
             ))}
         </div>
         {footer && <div className="px-5 py-2 border-t border-line-soft text-[12px] text-faint">{footer}</div>}
     </div>
-);
+    );
+};
 
 /** Kartochka sarlavhasi: nom, ixtiyoriy izoh, o'ng tomonda amal */
 export const CardHead: React.FC<{ title: React.ReactNode; hint?: React.ReactNode; right?: React.ReactNode; id?: string }> = ({ title, hint, right, id }) => (
