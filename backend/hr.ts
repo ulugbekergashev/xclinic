@@ -131,10 +131,38 @@ export function currentWeekBounds(today = tashkentDateStr()): { from: string; to
    bo'lishi mumkin. Shu oy bilan kesishgan vedomostlarda to'langan summa
    ayriladi va ekranda ALOHIDA qator bo'lib ko'rinadi — jimgina emas:
    «nega raqam kichik?» degan savol javobsiz qolmasin. */
+/* ─── ULUSH QOLDIG'I — BITTA FORMULA (2026-12-16) ─────────────────────────────
+
+   Ulush endi oy ichida ham beriladi (DoctorSharePayout). Qancha berish
+   mumkinligi ikki xil savol:
+
+     · BUGUN (oy ichida) — faqat FOIZ ulushidan, shu paytgacha ishlab
+       topilgani minus allaqachon berilgani. Fix maosh bu yerga kirmaydi:
+       u oyga hisoblanadi va oy yopilganda beriladi.
+     · OY YOPILGANDA — hamma hisoblangan (foiz + fix) minus berilgani.
+
+   Berilgani = eski vedomost orqali + oy ichida berilgan. To'lov bekor
+   qilinib ulush kamaysa, ortiqcha berilgan summa ALOHIDA ko'rinadi —
+   shifokordan pul talab qilish tizimning ishi emas, lekin raqam
+   yashirilmaydi. */
+export function shareBalance(x: { accrued: number; fixed?: number; paidViaRuns?: number; dailyPaid?: number }) {
+    const accrued = som(x.accrued || 0);
+    const given = som((x.paidViaRuns || 0) + (x.dailyPaid || 0));
+    const earnedPercent = Math.max(0, som(accrued - (x.fixed || 0)));
+    return {
+        given,
+        payableNow: Math.max(0, som(earnedPercent - given)),
+        payable: Math.max(0, som(accrued - given)),
+        overpaid: Math.max(0, som(given - accrued)),
+    };
+}
+
 export async function doctorMonthShare(
     prisma: any, clinicId: string, role: StaffRole, staff: any, from: string, to: string,
 ): Promise<null | {
-    accrued: number; paidViaRuns: number; payable: number;
+    accrued: number; fixed: number; paidViaRuns: number; dailyPaid: number;
+    payable: number; payableNow: number; overpaid: number;
+    payouts: { id: string; amount: number; paidAt: any; paidByName: string | null; method: string | null }[];
     items: any[]; runs: any[];
 }> {
     if (role !== 'DOCTOR') return null;
@@ -142,23 +170,40 @@ export async function doctorMonthShare(
     const { lines } = await computePayroll(prisma, clinicId, from, to);
     const mine = lines.find((l: any) => l.doctorId === staff.id);
     const accrued = som(mine?.accrued || 0);
+    const fixed = som(mine?.fixed || 0);
 
-    const runLines = await prisma.payrollLine.findMany({
-        where: {
-            doctorId: staff.id,
-            run: { clinicId, periodFrom: { lte: to }, periodTo: { gte: from } },
-        },
-        include: { run: { select: { id: true, periodFrom: true, periodTo: true, status: true } } },
-    });
+    const [runLines, payouts] = await Promise.all([
+        prisma.payrollLine.findMany({
+            where: {
+                doctorId: staff.id,
+                run: { clinicId, periodFrom: { lte: to }, periodTo: { gte: from } },
+            },
+            include: { run: { select: { id: true, periodFrom: true, periodTo: true, status: true } } },
+        }),
+        prisma.doctorSharePayout.findMany({
+            where: { clinicId, doctorId: staff.id, period: from.slice(0, 7) },
+            orderBy: { seq: 'asc' },
+        }),
+    ]);
     const paidViaRuns = som(runLines.reduce((s: number, l: any) => s + (l.paid || 0), 0));
+    const dailyPaid = som(payouts.reduce((s: number, p: any) => s + (p.amount || 0), 0));
+    const bal = shareBalance({ accrued, fixed, paidViaRuns, dailyPaid });
 
     return {
         accrued,
+        fixed,
         paidViaRuns,
-        /* Manfiyga tushmaydi: vedomost orqali hisoblangandan ko'proq
-           to'langan bo'lsa, shifokordan pul talab qilish tizimning ishi
-           emas. Raqam ko'rinib turadi. */
-        payable: Math.max(0, som(accrued - paidViaRuns)),
+        dailyPaid,
+        /* Manfiyga tushmaydi: hisoblangandan ko'proq berilgan bo'lsa,
+           shifokordan pul talab qilish tizimning ishi emas. Ortiqchasi
+           `overpaid` da ko'rinib turadi. */
+        payable: bal.payable,
+        payableNow: bal.payableNow,
+        overpaid: bal.overpaid,
+        payouts: payouts.map((p: any) => ({
+            id: p.id, amount: som(p.amount), paidAt: p.paidAt,
+            paidByName: p.paidByName || null, method: p.method || null,
+        })),
         items: mine?.items || [],
         runs: runLines
             .filter((l: any) => l.paid > 0)
@@ -466,6 +511,8 @@ export function registerHrRoutes(app: express.Express, deps: Deps) {
                 workDays: parseWorkDays(staff.workDays),
             },
             base, bonus, penalty, due,
+            /* Joriy oy — ulush oy ichida beriladi, oy esa hali yopilmaydi */
+            isCurrent: period === tashkentDateStr().slice(0, 7),
             adjustments: adjustments.map((a: any) => ({
                 id: a.id, type: a.type, reason: a.reason, amount: som(a.amount),
                 createdAt: a.createdAt, createdByName: a.createdByName,
@@ -502,6 +549,18 @@ export function registerHrRoutes(app: express.Express, deps: Deps) {
                 where: { clinicId, staffRole: 'DOCTOR', period },
             }),
         ]);
+        /* Oy ichida berilgani (2026-12-16) */
+        const payouts = await prisma.doctorSharePayout.findMany({
+            where: { clinicId, period },
+            select: { doctorId: true, amount: true },
+        });
+        const dailyByDoctor = new Map<string, { sum: number; count: number }>();
+        for (const p of payouts) {
+            const cur = dailyByDoctor.get(p.doctorId) || { sum: 0, count: 0 };
+            dailyByDoctor.set(p.doctorId, { sum: som(cur.sum + (p.amount || 0)), count: cur.count + 1 });
+        }
+        /* Oy ichida faqat JORIY oyda beriladi; o'tgan oy yopilishi kerak */
+        const isCurrent = period === tashkentDateStr().slice(0, 7);
 
         /* Hisob BIR MARTA — har shifokor uchun alohida so'rov yuborilsa,
            o'nta shifokorda o'nta to'liq o'tish bo'lardi. */
@@ -522,6 +581,8 @@ export function registerHrRoutes(app: express.Express, deps: Deps) {
             const accrued = som(line?.accrued || 0);
             const viaRuns = som(paidByRun.get(d.id) || 0);
             const payment = payments.find((p: any) => p.staffId === d.id);
+            const daily = dailyByDoctor.get(d.id) || { sum: 0, count: 0 };
+            const bal = shareBalance({ accrued, fixed: line?.fixed || 0, paidViaRuns: viaRuns, dailyPaid: daily.sum });
             return {
                 id: d.id,
                 name: `${d.lastName} ${d.firstName}`.trim(),
@@ -532,19 +593,27 @@ export function registerHrRoutes(app: express.Express, deps: Deps) {
                 paidViaRuns: viaRuns,
                 paid: payment ? som(payment.amount) : 0,
                 paidAt: payment?.paidAt || null,
-                payable: payment ? 0 : Math.max(0, som(accrued - viaRuns)),
+                /* Oy ichida berilgani: jami va necha marta */
+                paidDaily: daily.sum,
+                paidDailyCount: daily.count,
+                /* Oy yopilganda beriladigan qoldiq (foiz + fix − berilgani) */
+                payable: payment ? 0 : bal.payable,
+                /* Bugun berish mumkini — faqat joriy oyda, faqat foiz qismi */
+                payableNow: payment || !isCurrent ? 0 : bal.payableNow,
+                overpaid: bal.overpaid,
                 closed: !!payment,
                 itemCount: (line?.items || []).length,
             };
         });
 
         res.json({
-            period, from, to,
+            period, from, to, isCurrent,
             rows,
             totals: {
                 accrued: som(rows.reduce((s: number, r: any) => s + r.accrued, 0)),
-                paid: som(rows.reduce((s: number, r: any) => s + r.paid + r.paidViaRuns, 0)),
+                paid: som(rows.reduce((s: number, r: any) => s + r.paid + r.paidViaRuns + r.paidDaily, 0)),
                 payable: som(rows.reduce((s: number, r: any) => s + r.payable, 0)),
+                payableNow: som(rows.reduce((s: number, r: any) => s + r.payableNow, 0)),
             },
             /* Nega bo'sh — sabab bilan. Ilgari ekran «ulush yo'q» deb
                turardi va foydalanuvchi sababini o'zi topishi kerak edi. */
@@ -657,10 +726,14 @@ export function registerHrRoutes(app: express.Express, deps: Deps) {
             : som(Number(staff.fixedSalary) || 0);
         const amount = som(base + bonus - penalty);
 
-        if (!(amount > 0)) {
+        /* Oy ichida hammasi berib bo'lingan bo'lsa — oy NOL summa bilan
+           yopiladi (xarajat yozilmaydi). Busiz oy hech qachon yopilmasdi
+           va bonus/jarima ochiq qolardi. */
+        const closeOnly = role === 'DOCTOR' && amount === 0 && (share?.dailyPaid || 0) > 0;
+        if (!(amount > 0) && !closeOnly) {
             return res.status(400).json({
                 error: role === 'DOCTOR'
-                    ? `${period} oyida to'lanadigan ulush yo'q: hisoblangan ${share?.accrued || 0}, allaqachon to'langan ${share?.paidViaRuns || 0}`
+                    ? `${period} oyida to'lanadigan ulush yo'q: hisoblangan ${share?.accrued || 0}, allaqachon berilgan ${som((share?.paidViaRuns || 0) + (share?.dailyPaid || 0))}`
                     : "To'lanadigan summa yo'q",
             });
         }
@@ -673,6 +746,26 @@ export function registerHrRoutes(app: express.Express, deps: Deps) {
             : `${name} — oylik (${period})`;
 
         const result = await prisma.$transaction(async (tx: any) => {
+            /* Hisobdan keyin oy ichida yana berilgan bo'lsa (boshqa kompyuter)
+               summa eskirgan — to'lamaymiz. */
+            if (role === 'DOCTOR') {
+                const agg = await tx.doctorSharePayout.aggregate({
+                    where: { clinicId, doctorId: staff.id, period }, _sum: { amount: true },
+                });
+                if (som(agg._sum.amount || 0) !== som(share?.dailyPaid || 0)) {
+                    return { stale: true } as any;
+                }
+            }
+            if (closeOnly) {
+                const payment = await tx.staffSalaryPayment.create({
+                    data: {
+                        clinicId, staffRole: role, staffId: staff.id, staffName: name,
+                        period, base, bonus, penalty, amount: 0, method,
+                        expenseId: null, paidByName: user?.name || null,
+                    },
+                });
+                return { expense: null, payment };
+            }
             const expense = await tx.expense.create({
                 data: {
                     clinicId,
@@ -701,7 +794,86 @@ export function registerHrRoutes(app: express.Express, deps: Deps) {
             return { expense, payment };
         });
 
+        if ((result as any).stale) {
+            return res.status(409).json({ error: "Shu orada ulush berildi — sahifani yangilab, qayta urinib ko'ring" });
+        }
         res.status(201).json(result);
+    });
+
+    /* ═══ 5b. ULUSHNI OY ICHIDA BERISH (2026-12-16) ══════════════════════════
+
+       Klinika so'rovi: «shifokor ulushini faqat oy oxiridamas, har kuni
+       berish mumkin bo'lsin, xarajatlarga qo'shib qo'y».
+
+       Faqat JORIY oy. Summa serverda hisoblanadi (brauzerdan kelgani
+       o'qilmaydi): shu paytgacha ishlab topilgan FOIZ ulushi minus
+       allaqachon berilgani. Fix maosh bu yerga kirmaydi — oy yopilganda.
+       Pul `DoctorShare` xarajati bo'lib chiqadi va kassada ko'rinadi.
+
+       Ikki marta bosish / ikki kompyuter: (doctorId, period, seq) unikal —
+       ikkinchi yozuv indeksga uriladi va 409 qaytadi. */
+    route('post', '/api/hr/doctors/:id/share-payout', async (req, res, clinicId) => {
+        const staff = await findStaff(clinicId, 'DOCTOR', req.params.id);
+        if (!staff) return res.status(404).json({ error: 'Shifokor topilmadi' });
+
+        const period = tashkentDateStr().slice(0, 7);
+        const closed = await prisma.staffSalaryPayment.findFirst({
+            where: { staffRole: 'DOCTOR', staffId: staff.id, period },
+        });
+        if (closed) return res.status(409).json({ error: `${period} oyi allaqachon yopilgan` });
+
+        const { from, to } = monthBounds(period);
+        const share = await doctorMonthShare(prisma, clinicId, 'DOCTOR', staff, from, to);
+        const amount = som(share?.payableNow || 0);
+        if (!(amount > 0)) {
+            return res.status(400).json({ error: "Hozircha beriladigan ulush yo'q", code: 'NOTHING_TO_PAY' });
+        }
+
+        const method = String(req.body?.method || 'Cash');
+        const user = (req as any).user;
+        const name = fullName(staff);
+
+        try {
+            const result = await prisma.$transaction(async (tx: any) => {
+                const agg = await tx.doctorSharePayout.aggregate({
+                    where: { clinicId, doctorId: staff.id, period },
+                    _sum: { amount: true }, _count: { _all: true },
+                });
+                // Hisobdan keyin boshqa kompyuterdan berilgan — summa eskirgan
+                if (som(agg._sum.amount || 0) !== som(share?.dailyPaid || 0)) return null;
+                const expense = await tx.expense.create({
+                    data: {
+                        clinicId,
+                        date: tashkentDateStr(),
+                        amount,
+                        category: 'DoctorShare',
+                        title: `${name} — ulush (${tashkentDateStr()})`,
+                        method,
+                        doctorId: staff.id,
+                        departmentId: staff.departmentId || null,
+                    },
+                });
+                const payout = await tx.doctorSharePayout.create({
+                    data: {
+                        clinicId, doctorId: staff.id, period,
+                        seq: (agg._count?._all || 0) + 1,
+                        amount, method, expenseId: expense.id,
+                        paidByName: user?.name || null,
+                    },
+                });
+                return { expense, payout };
+            });
+            if (!result) {
+                return res.status(409).json({ error: "Shu orada ulush berildi — sahifani yangilab, qayta urinib ko'ring" });
+            }
+            res.status(201).json(result);
+        } catch (e: any) {
+            // Unikal indeks: ikkinchi bosish bir vaqtda kelgan
+            if (e?.code === 'P2002') {
+                return res.status(409).json({ error: "Bu ulush hozirgina berildi" });
+            }
+            throw e;
+        }
     });
 
     /* ═══ 6. DAVOMAT ═════════════════════════════════════════════════════════

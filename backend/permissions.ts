@@ -228,6 +228,7 @@ export const RULES: Rule[] = [
     { method: 'POST', path: '/api/hr/staff/:role/:id/adjustments', roles: owner() },
     { method: 'DELETE', path: '/api/hr/adjustments/:id', roles: owner() },
     { method: 'POST', path: '/api/hr/staff/:role/:id/pay', roles: owner() },
+    { method: 'POST', path: '/api/hr/doctors/:id/share-payout', roles: owner() },
     { method: 'POST', path: '/api/hr/staff/:role/:id/attendance', roles: owner() },
     { method: 'POST', path: '/api/admin/recalculate-balances', roles: owner() },
 
@@ -345,6 +346,7 @@ export const RULES: Rule[] = [
     { method: 'PUT', path: '/api/clinics/:id/access-control', roles: owner() },
     { method: 'PUT', path: '/api/clinics/:id/prepayment-settings', roles: owner() },
     { method: 'PUT', path: '/api/clinics/:id/sms-settings', roles: owner() },
+    { method: 'PUT', path: '/api/clinics/:id/sms-reminder', roles: owner() },
     { method: 'POST', path: '/api/clinics/:id/sms-test', roles: owner() },
     { method: 'POST', path: '/api/clinics/:id/dmed-settings', roles: owner() },
     { method: 'POST', path: '/api/clinics/:id/dmed-test', roles: owner() },

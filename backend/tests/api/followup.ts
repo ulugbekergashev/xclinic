@@ -105,6 +105,17 @@ async function main() {
         ok('shablon yaratildi', false, JSON.stringify(tpl).slice(0, 120));
     }
 
+    /* SMS qabul eslatmasi — bitta tugma (smsReminder.ts, 2026-12-16) */
+    const clinicId = login.data?.user?.clinicId || (await api('GET', '/clinics')).data?.[0]?.id;
+    const rem = await api('GET', `/clinics/${clinicId}/sms-reminder`);
+    ok('SMS eslatma holati o\'qiladi (o\'chiq, 24 soat, tayyor matn)', rem.status === 200 && rem.data?.enabled === false && rem.data?.hours === 24 && String(rem.data?.text || '').includes('{vaqt}'), `status ${rem.status}: ${JSON.stringify(rem.data).slice(0, 140)}`);
+    const noEskiz = await api('PUT', `/clinics/${clinicId}/sms-reminder`, { enabled: true, hours: 24 });
+    ok('Eskiz ulanmagan — yoqib bo\'lmaydi (400)', noEskiz.status === 400, `status ${noEskiz.status}`);
+    const badH = await api('PUT', `/clinics/${clinicId}/sms-reminder`, { enabled: false, hours: 5 });
+    ok('ro\'yxatda yo\'q soat — 400', badH.status === 400, `status ${badH.status}`);
+    const settings = await api('GET', `/clinics/${clinicId}/sms-settings`);
+    ok('jo\'natuvchi nomi sozlanmagan — boshqa klinikaning «4546» nomi qo\'yilmaydi', settings.status === 200 && settings.data?.eskizNick !== '4546', JSON.stringify(settings.data).slice(0, 120));
+
     console.log('\n═══ 4. RUXSAT ═════════════════════════════════════');
     const anon = await call('GET', '/follow-ups');
     ok('kirmagan foydalanuvchiga yopiq', anon.status === 401 || anon.status === 403, `status ${anon.status}`);

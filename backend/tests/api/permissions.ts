@@ -71,6 +71,7 @@ const DENIED_FOR_RECEPTIONIST: Attempt[] = [
     ['oylik vedomosti', 'POST', '/payroll/runs', { from: '2026-01-01', to: '2026-01-31' }],
     ['ommaviy SMS', 'POST', '/messages/send-bulk', { text: 'sinov' }],
     ['xabar shabloni', 'POST', '/message-templates', { name: 'x', text: 'y' }],
+    ['SMS qabul eslatmasi', 'PUT', '/clinics/x/sms-reminder', { enabled: false, hours: 24 }],
     ['bo\'lim qo\'shish', 'POST', '/departments', { name: 'sinov' }],
     ['ombor tuzatishi', 'POST', '/stock-movements/adjust', { itemId: 'yoq', qty: 1 }],
     ['bemorni o\'chirish', 'DELETE', '/patients/yoq-bunday-id'],

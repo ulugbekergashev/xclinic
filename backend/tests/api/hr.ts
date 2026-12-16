@@ -203,6 +203,7 @@ async function main() {
         ok('yopilgan oyda to\'lanadigan summa nol', myRow?.payable === 0, String(myRow?.payable));
 
         await shareAndRunGuards(token, docId);
+        await dailyShare(token);
     }
 
     /* ═══ 6. DAVOMAT ══════════════════════════════════════════════════ */
@@ -418,6 +419,80 @@ async function shareAndRunGuards(token: string, docId: string) {
     } else {
         ok('2003-08 vedomosti yaratildi', false, `status: ${runB.status}, ${JSON.stringify(runB.data).slice(0, 120)}`);
     }
+}
+
+/* ═══ 5e. ULUSHNI OY ICHIDA BERISH (2026-12-16) ════════════════════════════
+
+   Klinika so'rovi: ulush faqat oy oxirida emas, har kuni berilsin va
+   xarajatga tushsin. Foizli shifokor, joriy oy: bemor to'laydi → «Berish»
+   faqat foiz ulushini beradi, xarajat bitta, ikki marta bosish pul
+   chiqarmaydi, xarajatni Kassada o'chirib/o'zgartirib bo'lmaydi. */
+async function dailyShare(token: string) {
+    console.log("\n═══ 5e. ULUSH OY ICHIDA BERILADI ═════════════════════");
+    const api = (m: string, p: string, b?: any) => call(m, p, b, token);
+    const t = tag();
+    const now = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 7);
+
+    const doc = (await api('POST', '/doctors', {
+        firstName: 'Kunlik', lastName: `Ulush${t}`, specialty: 'Terapevt', phone: `+99891${t.slice(0, 7)}`,
+        status: 'Active', username: `daily${t}`, password: 'testpass123', percentage: 40,
+    })).data;
+    ok('foizli shifokor (40%) yaratildi', !!doc?.id, JSON.stringify(doc).slice(0, 100));
+    if (!doc?.id) return;
+    const svc = (await api('POST', '/services', { name: `Kunlik xizmat ${t}`, price: 100000, duration: 15 })).data;
+    const svc2 = (await api('POST', '/services', { name: `Kunlik xizmat2 ${t}`, price: 50000, duration: 15 })).data;
+    const pid = (await api('POST', '/patients', { firstName: 'Kunlik', lastName: `Bemor${t}`, phone: `+99895${t.slice(0, 7)}`, gender: 'Male', force: true })).data?.id;
+    const visit = (await api('POST', '/visits', { patientId: pid, doctorId: doc.id, force: true })).data;
+    const payService = async (serviceId: number) => {
+        await api('POST', `/visits/${visit?.id}/procedures`, { serviceId, force: true });
+        const open = ((await api('GET', `/charges?patientId=${pid}`)).data || []).filter((c: any) => c.status !== 'Paid' && c.status !== 'Cancelled');
+        for (const c of open) await api('POST', '/payments', { chargeIds: [c.id], amount: Math.round(c.total - (c.paidAmount || 0)), method: 'Cash' });
+    };
+    const myRow = async () => ((await api('GET', `/hr/shares?period=${now}`)).data?.rows || []).find((r: any) => r.id === doc.id);
+
+    await payService(svc?.id);
+    let row = await myRow();
+    ok("bemor to'ladi — bugun beriladigan ulush 40 000", row?.payableNow === 40000, JSON.stringify(row));
+
+    const [a, b] = await Promise.all([
+        api('POST', `/hr/doctors/${doc.id}/share-payout`, { method: 'Cash' }),
+        api('POST', `/hr/doctors/${doc.id}/share-payout`, { method: 'Cash' }),
+    ]);
+    const codes = [a.status, b.status].sort().join(',');
+    ok("ikki marta bosish: bittasi berdi, ikkinchisi rad", codes === '201,409' || codes === '201,400', codes);
+    const paid = a.status === 201 ? a.data : b.data;
+    ok('berildi 40 000, xarajat DoctorShare', paid?.payout?.amount === 40000 && paid?.expense?.category === 'DoctorShare' && paid?.expense?.doctorId === doc.id,
+        JSON.stringify(paid).slice(0, 160));
+    const exps = ((await api('GET', '/expenses')).data || []).filter((e: any) => e.doctorId === doc.id);
+    ok('kassada XARAJAT BITTA', exps.length === 1, `topildi: ${exps.length}`);
+
+    row = await myRow();
+    ok("jadvalda «berildi 40 000», qoldiq nol", row?.paidDaily === 40000 && row?.payableNow === 0 && row?.closed === false, JSON.stringify(row));
+    const again = await api('POST', `/hr/doctors/${doc.id}/share-payout`, {});
+    ok("berilgandan keyin yana bosish — «beriladigan yo'q» (400)", again.status === 400 && again.data?.code === 'NOTHING_TO_PAY', `status: ${again.status}`);
+
+    const expId = paid?.expense?.id;
+    const del = await api('DELETE', `/expenses/${expId}`);
+    ok("ulush xarajatini Kassada o'chirib bo'lmaydi (409)", del.status === 409, `status: ${del.status}`);
+    const edit = await api('PUT', `/expenses/${expId}`, { amount: 1000 });
+    ok("summasini o'zgartirib bo'lmaydi (409)", edit.status === 409, `status: ${edit.status}`);
+    const note = await api('PUT', `/expenses/${expId}`, { note: 'naqd berildi' });
+    ok('izoh yozish mumkin', note.status === 200, `status: ${note.status}`);
+
+    await payService(svc2?.id);
+    row = await myRow();
+    ok("yana to'lov — faqat yangi ulush (20 000)", row?.payableNow === 20000, JSON.stringify(row));
+    const second = await api('POST', `/hr/doctors/${doc.id}/share-payout`, { method: 'Cash' });
+    ok('ikkinchi berish: 20 000', second.status === 201 && second.data?.payout?.amount === 20000 && second.data?.payout?.seq === 2,
+        `status: ${second.status}, ${JSON.stringify(second.data).slice(0, 120)}`);
+
+    const card = (await api('GET', `/hr/staff/DOCTOR/${doc.id}/month?period=${now}`)).data;
+    ok('xodim kartasida ikki berish va jami 60 000', card?.share?.payouts?.length === 2 && card?.share?.dailyPaid === 60000 && card?.isCurrent === true,
+        JSON.stringify(card?.share || {}).slice(0, 160));
+
+    const today = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+    const run = await api('POST', '/payroll/runs', { periodFrom: today, periodTo: today });
+    ok("oy ichida berilgan oyga eski vedomost yaratilmaydi (409)", run.status === 409, `status: ${run.status}, ${JSON.stringify(run.data).slice(0, 120)}`);
 }
 
 function finish() {

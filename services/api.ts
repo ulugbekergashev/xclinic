@@ -466,6 +466,21 @@ const demoFreeTimes = (doctorId: string, date: string): string[] => {
 
 /* ─── Shikoyatlar (demo, migratsiya 0047) ─────────────────────────────────── */
 let demoComplaintRows: ComplaintRow[] | null = null;
+
+/** Qabul eslatmasi SMS orqali (backend/smsReminder.ts) */
+export interface SmsReminderState {
+    enabled: boolean;
+    hours: number;
+    text: string;
+    connected: boolean;
+    templateId: string | null;
+    eskizStatus: string | null;
+}
+/* Namoyishda Eskiz «ulangan» deb ko'rsatiladi — tugmani bosib ko'rish uchun */
+let demoSmsReminder: SmsReminderState = {
+    enabled: false, hours: 24, connected: true, templateId: null, eskizStatus: null,
+    text: 'Hurmatli {bemor_ismi}! {sana} kuni soat {vaqt} da qabulingiz bor. Demo Klinika',
+};
 const demoAssignees = () => [
     { key: 'CLINIC_ADMIN:demo-clinic-1', name: 'Demo Admin (ega)' },
     ...DEMO_RECEPTIONISTS.map((r: any) => ({ key: `RECEPTIONIST:${r.id}`, name: `${r.lastName || ''} ${r.firstName || ''} (registrator)`.trim() })),
@@ -2507,6 +2522,34 @@ const demoHrSummary = () => {
     };
 };
 
+/* Shifokor ulushi — demo: serverdagi `shareBalance` bilan bir xil qoida
+   (backend/hr.ts). Oy ichida berilgani — `sharePayout` belgili xarajat. */
+const demoShareRow = (d: any, period: string) => {
+    const [y, m] = period.split('-').map(Number);
+    const from = `${period}-01`;
+    const to = `${period}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
+    const line = demoDoctorLines(from, to).find(l => l.doctorId === d.id);
+    const accrued = line?.accrued || 0;
+    const mine = DEMO_EXPENSES.filter(e => e.category === 'DoctorShare' && (e as any).doctorId === d.id && inRange(e.date as any, from, to));
+    const daily = mine.filter(e => (e as any).sharePayout);
+    const paidDaily = daily.reduce((s, e) => s + (e.amount || 0), 0);
+    const paid = mine.filter(e => !(e as any).sharePayout).reduce((s, e) => s + (e.amount || 0), 0);
+    const closed = DEMO_HR_PAYMENTS.some(p => p.staffRole === 'DOCTOR' && p.staffId === d.id && p.period === period) || (paid > 0 && paid >= accrued);
+    const isCurrent = period === demoToday().slice(0, 7);
+    const left = Math.max(0, accrued - paid - paidDaily);
+    return {
+        id: d.id, name: `${d.lastName} ${d.firstName}`.trim(), specialty: d.specialty || null,
+        accrued, paidViaRuns: 0, paid, paidAt: null,
+        paidDaily, paidDailyCount: daily.length,
+        payable: closed ? 0 : left,
+        payableNow: closed || !isCurrent ? 0 : left,
+        overpaid: Math.max(0, paid + paidDaily - accrued),
+        closed,
+        itemCount: line?.items.length || 0,
+        payouts: daily.map(e => ({ id: e.id, amount: e.amount, paidAt: e.date, paidByName: 'Demo Admin', method: e.method || 'Cash' })),
+    };
+};
+
 const demoHrMonth = (role: string, id: string, period: string) => {
     const staff = demoStaffAll().find((r: any) => r.role === role && r.id === id);
     const adj = DEMO_HR_ADJUSTMENTS.filter(a => a.staffRole === role && a.staffId === id && a.period === period);
@@ -2526,7 +2569,11 @@ const demoHrMonth = (role: string, id: string, period: string) => {
         base, bonus, penalty, due: base + bonus - penalty,
         adjustments: adj,
         payment: payment ? { ...payment, amount: base + bonus - penalty } : null,
-        share: role === 'DOCTOR' ? { accrued: 0, paid: 0, runs: [] } : null,
+        isCurrent: period === demoToday().slice(0, 7),
+        share: role === 'DOCTOR' ? (() => {
+            const r = demoShareRow(staff || { id }, period);
+            return { accrued: r.accrued, fixed: 0, paidViaRuns: 0, dailyPaid: r.paidDaily, payable: r.payable, payableNow: r.payableNow, overpaid: r.overpaid, payouts: r.payouts, items: [], runs: [] };
+        })() : null,
         attendance: { present: 0, absent: 0, excused: 0, late: 0 },
     };
 };
@@ -3982,9 +4029,10 @@ export const api = {
         getSettings: (clinicId: string) => {
             if (isDemoMode()) return Promise.resolve({
                 notificationMode: 'telegram_only',
-                eskizEmail: '',
-                hasPassword: false,
-                isConnected: false,
+                eskizEmail: 'demo@eskiz.uz',
+                eskizNick: 'XClinic',
+                hasPassword: true,
+                isConnected: true,
                 eskizTokenExpiry: null
             });
             return fetchJson<any>(`/clinics/${clinicId}/sms-settings`);
@@ -4000,6 +4048,22 @@ export const api = {
         getBalance: (clinicId: string) => {
             if (isDemoMode()) return Promise.resolve({ balance: 0 });
             return fetchJson<any>(`/clinics/${clinicId}/sms-balance`);
+        },
+        /* Qabul eslatmasi SMS orqali — bitta tugma (backend/smsReminder.ts) */
+        getReminder: (clinicId: string) => {
+            if (isDemoMode()) return Promise.resolve({ ...demoSmsReminder });
+            return fetchJson<SmsReminderState>(`/clinics/${clinicId}/sms-reminder`);
+        },
+        saveReminder: (clinicId: string, data: { enabled: boolean; hours: number }) => {
+            if (isDemoMode()) {
+                demoSmsReminder = { ...demoSmsReminder, ...data, eskizStatus: data.enabled ? (demoSmsReminder.eskizStatus || 'moderation') : demoSmsReminder.eskizStatus };
+                return Promise.resolve({ ...demoSmsReminder });
+            }
+            return fetchJson<SmsReminderState>(`/clinics/${clinicId}/sms-reminder`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data),
+            });
         },
         testSend: (clinicId: string, phone: string) => {
             if (isDemoMode()) return Promise.resolve({ success: true, message: 'Test SMS (Demo)' });
@@ -5555,27 +5619,14 @@ export const api = {
                 const [y, m] = period.split('-').map(Number);
                 const from = `${period}-01`;
                 const to = `${period}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
-                const lines = demoDoctorLines(from, to);
-                const paidShare = (id: string) => DEMO_EXPENSES
-                    .filter(e => e.category === 'DoctorShare' && (e as any).doctorId === id && inRange(e.date as any, from, to))
-                    .reduce((s, e) => s + (e.amount || 0), 0);
-                const rows = DEMO_DOCTORS.map(d => {
-                    const line = lines.find(l => l.doctorId === d.id);
-                    const accrued = line?.accrued || 0;
-                    const paid = paidShare(d.id);
-                    return {
-                        id: d.id, name: `${d.lastName} ${d.firstName}`.trim(), specialty: d.specialty || null,
-                        accrued, paidViaRuns: 0, paid, paidAt: null,
-                        payable: Math.max(0, accrued - paid), closed: paid > 0 && paid >= accrued,
-                        itemCount: line?.items.length || 0,
-                    };
-                });
+                const rows = DEMO_DOCTORS.map(d => demoShareRow(d, period));
                 return demoRead<any>({
-                    period, from, to, rows,
+                    period, from, to, rows, isCurrent: period === demoToday().slice(0, 7),
                     totals: {
                         accrued: rows.reduce((s, r) => s + r.accrued, 0),
-                        paid: rows.reduce((s, r) => s + r.paid, 0),
+                        paid: rows.reduce((s, r) => s + r.paid + r.paidDaily, 0),
                         payable: rows.reduce((s, r) => s + r.payable, 0),
+                        payableNow: rows.reduce((s, r) => s + r.payableNow, 0),
                     },
                     stats: demoPayrollPreview(from, to).stats,
                 });
@@ -5603,6 +5654,25 @@ export const api = {
                 return demoRead<{ success: true }>({ success: true });
             }
             return fetchJson<{ success: true }>(`/hr/adjustments/${adjustmentId}`, { method: 'DELETE' });
+        },
+/* Ulushni oy ichida berish (2026-12-16) — summa serverda hisoblanadi */
+        sharePayout: (doctorId: string, data: { method?: string } = {}) => {
+            if (isDemoMode()) {
+                const d = DEMO_DOCTORS.find(x => x.id === doctorId);
+                const row = d ? demoShareRow(d, demoToday().slice(0, 7)) : null;
+                if (!row || !(row.payableNow > 0)) return Promise.reject({ data: { error: "Hozircha beriladigan ulush yo'q", code: 'NOTHING_TO_PAY' } });
+                const expense: any = {
+                    id: demoId('demo-exp'), date: demoToday(), amount: row.payableNow, category: 'DoctorShare',
+                    title: `${row.name} — ulush (${demoToday()})`, method: data.method || 'Cash',
+                    doctorId, status: 'Approved', sharePayout: true,
+                };
+                DEMO_EXPENSES.push(expense);
+                saveDemoData();
+                return demoRead<any>({ expense, payout: { id: expense.id, amount: expense.amount, seq: row.paidDailyCount + 1 } });
+            }
+            return fetchJson<any>(`/hr/doctors/${doctorId}/share-payout`, {
+                method: 'POST', body: JSON.stringify(data),
+            });
         },
         pay: (role: string, id: string, data: { period: string; method?: string }) => {
             if (isDemoMode()) {

@@ -7,6 +7,7 @@ import { Clinic } from '../types';
 import { CheckCircle2, Send, Smartphone, Layers, Wallet, Loader2, ArrowRight, FlaskConical, MessageSquareWarning, type LucideIcon } from 'lucide-react';
 
 import { useLanguage, tr } from '../context/LanguageContext';
+import { SmsReminderCard } from './messages/SmsReminderCard';
 /* ─────────────────────────────────────────────────────────────────────────────
    XABAR KANALI VA BRON TO'LOVI — XABARLAR MODULIDA.
 
@@ -73,10 +74,12 @@ export const MessageChannelSettings: React.FC<Props> = ({ clinicId, currentClini
     const [mode, setMode] = useState<Mode>('telegram_only');
     const [eskizEmail, setEskizEmail] = useState('');
     const [eskizPassword, setEskizPassword] = useState('');
-    const [eskizNick, setEskizNick] = useState('4546');
+    const [eskizNick, setEskizNick] = useState('');
     const [connected, setConnected] = useState(false);
     const [hasPassword, setHasPassword] = useState(false);
     const [savingSms, setSavingSms] = useState(false);
+    /* Eskiz saqlangach SMS eslatma kartasi qayta o'qiladi */
+    const [eskizVersion, setEskizVersion] = useState(0);
 
     const [prepayEnabled, setPrepayEnabled] = useState(false);
     const [prepayCard, setPrepayCard] = useState('');
@@ -96,7 +99,7 @@ export const MessageChannelSettings: React.FC<Props> = ({ clinicId, currentClini
             const d: any = await api.sms.getSettings(clinicId);
             setMode((d.notificationMode as Mode) || 'telegram_only');
             setEskizEmail(d.eskizEmail || '');
-            setEskizNick(d.eskizNick || '4546');
+            setEskizNick(d.eskizNick || '');
             setConnected(!!d.isConnected);
             setHasPassword(!!d.hasPassword);
         } catch { /* xato toast orqali ko'rinadi */ }
@@ -122,11 +125,12 @@ export const MessageChannelSettings: React.FC<Props> = ({ clinicId, currentClini
                 notificationMode: mode,
                 eskizEmail,
                 eskizPassword: eskizPassword || undefined,
-                eskizNick: eskizNick || '4546',
+                eskizNick: eskizNick.trim() || undefined,
             });
             setEskizPassword('');
             toast.success(t('ui.saqlandi'));
             await load();
+            setEskizVersion(v => v + 1);
         } catch (err: any) {
             toast.error(err?.data?.error || err?.message || t('ui.saqlab_bolmadi'));
         } finally {
@@ -269,6 +273,9 @@ export const MessageChannelSettings: React.FC<Props> = ({ clinicId, currentClini
                     </div>
                 </form>
             </section>
+
+            {/* ── Qabul eslatmasi SMS orqali (2026-12-16) ─────────────── */}
+            <SmsReminderCard clinicId={clinicId} eskizVersion={eskizVersion} />
 
             {/* ── Tahlil natijasi o'zi yuborilsin (2026-11-26) ─────────── */}
             <section className="card p-5" aria-labelledby="mcs-labauto">

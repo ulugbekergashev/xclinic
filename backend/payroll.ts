@@ -302,14 +302,32 @@ export function registerPayrollRoutes(app: express.Express, deps: Deps) {
     /** Davr oylarida kartadan (`StaffSalaryPayment`) to'langan shifokorlar */
     const salaryPaidConflicts = async (clinicId: string, doctorIds: string[], from: string, to: string, db: any = prisma) => {
         if (doctorIds.length === 0) return [];
-        return db.staffSalaryPayment.findMany({
+        const months = monthsBetween(from, to);
+        const paid = await db.staffSalaryPayment.findMany({
             where: {
                 clinicId, staffRole: 'DOCTOR',
                 staffId: { in: doctorIds },
-                period: { in: monthsBetween(from, to) },
+                period: { in: months },
             },
             select: { staffId: true, staffName: true, period: true },
         });
+        /* Oy ichida berilgan ulush (2026-12-16) ham to'lov: vedomost qatori
+           to'liq hisoblanganini to'laydi va bu pul ikki marta chiqardi. */
+        const daily = await db.doctorSharePayout.findMany({
+            where: { clinicId, doctorId: { in: doctorIds }, period: { in: months } },
+            select: { doctorId: true, period: true, doctor: { select: { firstName: true, lastName: true } } },
+            distinct: ['doctorId', 'period'],
+        });
+        return [
+            ...paid,
+            ...daily
+                .filter((d: any) => !paid.some((p: any) => p.staffId === d.doctorId && p.period === d.period))
+                .map((d: any) => ({
+                    staffId: d.doctorId,
+                    staffName: `${d.doctor?.lastName || ''} ${d.doctor?.firstName || ''}`.trim(),
+                    period: d.period,
+                })),
+        ];
     };
 
     const route = (

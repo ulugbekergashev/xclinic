@@ -43,6 +43,7 @@ model Doctor {
   expenses         Expense[]
   serviceRates     DoctorServiceRate[]
   payrollLines     PayrollLine[]
+  sharePayouts     DoctorSharePayout[]
 
   @@unique([clinicId, telegramChatId])
 }
@@ -380,6 +381,7 @@ model Expense {
   department      Department?          @relation(fields: [departmentId], references: [id])
   payrollLines    PayrollLine[]
   salaryPayments  StaffSalaryPayment[]
+  sharePayouts    DoctorSharePayout[]
 
   @@index([clinicId])
   @@index([doctorId])
@@ -522,6 +524,7 @@ model Clinic {
   staffAdjustments        StaffAdjustment[]
   staffAttendance         StaffAttendance[]
   staffSalaryPayments     StaffSalaryPayment[]
+  doctorSharePayouts      DoctorSharePayout[]
   documents               PatientDocument[]
   accessLogs              AccessLog[]
   administrations         MedicationAdministration[]
@@ -1946,6 +1949,28 @@ model StaffSalaryPayment {
   expense Expense? @relation(fields: [expenseId], references: [id])
 
   @@unique([staffRole, staffId, period])
+  @@index([clinicId, period])
+}
+
+/// Shifokor ulushini oy ichida berish (migratsiya 0054). Oy yopilganda
+/// StaffSalaryPayment faqat qolganini to'laydi.
+model DoctorSharePayout {
+  id         String   @id @default(uuid())
+  clinicId   String
+  doctorId   String
+  period     String
+  seq        Int
+  amount     Float
+  method     String?
+  expenseId  String?
+  paidAt     DateTime @default(now())
+  paidByName String?
+
+  clinic  Clinic   @relation(fields: [clinicId], references: [id])
+  doctor  Doctor   @relation(fields: [doctorId], references: [id])
+  expense Expense? @relation(fields: [expenseId], references: [id])
+
+  @@unique([doctorId, period, seq])
   @@index([clinicId, period])
 }
 

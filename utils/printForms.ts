@@ -491,6 +491,10 @@ export function salarySlipBody(input: SalarySlipInput, clinic?: PrintClinic | nu
             ...(m.share.paidViaRuns > 0
                 ? [["Eski vedomost orqali to'langan", `−${fmtMoney(m.share.paidViaRuns)}`, false] as [string, string, boolean]]
                 : []),
+            /* Oy ichida berilgan ulush (2026-12-16) — `m.base` dan ayirilgan */
+            ...(m.share.dailyPaid > 0
+                ? [["Oy ichida berilgan", `−${fmtMoney(m.share.dailyPaid)}`, false] as [string, string, boolean]]
+                : []),
         ]
         : [[input.isDoctor ? 'Ulush va oylik' : 'Asosiy oylik', fmtMoney(m.base || 0), false]];
     const summary: [string, string, boolean][] = [

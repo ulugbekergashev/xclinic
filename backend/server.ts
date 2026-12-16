@@ -104,6 +104,7 @@ import { sendBackupToOwner } from './backupTelegram';
 import { registerComplaintRoutes } from './complaints';
 import { registerPaymentCorrectionRoutes } from './paymentCorrection';
 import { registerOnlineBookingRoutes } from './onlineBooking';
+import { getSmsReminder, setSmsReminder } from './smsReminder';
 import { check as checkPermission, isFinanceRead, isMoneyStrippedRead, canReadFinance, sanitizeAccessControl, checkStaffPerm, actsAs, discountWithinLimit, discountDenied } from './permissions';
 import { makePermChecker } from './staffPerms';
 import { validatePatient, validatePhone } from '../shared/validation';
@@ -1095,7 +1096,7 @@ app.get('/api/clinics/:id/sms-settings', authenticateToken, async (req, res) => 
         res.json({
             notificationMode: clinic.notificationMode || 'telegram_only',
             eskizEmail: clinic.eskizEmail || '',
-            eskizNick: clinic.eskizNick || '4546',
+            eskizNick: clinic.eskizNick || '',
             hasPassword: !!clinic.eskizPassword,
             isConnected: !!clinic.eskizToken,
             eskizTokenExpiry: clinic.eskizTokenExpiry || null
@@ -1172,6 +1173,33 @@ app.post('/api/clinics/:id/sms-test', authenticateToken, async (req, res) => {
         }
     } catch (error: any) {
         res.status(500).json({ error: 'Test SMS yuborishda xatolik: ' + error.message });
+    }
+});
+
+// SMS qabul eslatmasi — Xabarlar → Sozlamalar dagi bitta tugma (smsReminder.ts)
+app.get('/api/clinics/:id/sms-reminder', authenticateToken, async (req, res) => {
+    try {
+        if (!canAccessClinic(req, req.params.id)) return res.status(403).json({ error: 'Ruxsat yo\'q (boshqa klinika)' });
+        res.json(await getSmsReminder(prisma, req.params.id));
+    } catch (error) {
+        console.error('SMS reminder read error:', error);
+        res.status(500).json({ error: 'SMS eslatma sozlamasini olishda xatolik' });
+    }
+});
+
+app.put('/api/clinics/:id/sms-reminder', authenticateToken, async (req, res) => {
+    try {
+        if (!canAccessClinic(req, req.params.id)) return res.status(403).json({ error: 'Ruxsat yo\'q (boshqa klinika)' });
+        const result = await setSmsReminder(prisma, req.params.id, { enabled: !!req.body?.enabled, hours: Number(req.body?.hours) });
+        if (result.error === 'notConnected') return res.status(400).json({ error: 'Avval Eskiz login va parolini kiriting' });
+        if (result.error === 'badHours') return res.status(400).json({ error: 'Soat noto\'g\'ri tanlangan' });
+        if (result.error) return res.status(404).json({ error: 'Klinika topilmadi' });
+        // Yangi shablon — Eskiz moderatsiyasiga fonda (javobni kutdirmaymiz)
+        if (result.submitTemplate) void submitTemplateToEskizModeration(result.submitTemplate.id, req.params.id, result.submitTemplate.text);
+        res.json(result.state);
+    } catch (error) {
+        console.error('SMS reminder save error:', error);
+        res.status(500).json({ error: 'SMS eslatmani saqlashda xatolik' });
     }
 });
 
@@ -3743,11 +3771,34 @@ app.post('/api/expenses', authenticateToken, async (req, res) => {
     }
 });
 
+/* Oylik / ulush to'lovining xarajati (2026-12-16). Uni Kassada o'chirsa yoki
+   summasini o'zgartirsa, «berilgan» yozuvi qolib, pul izi yo'qolardi —
+   keyingi hisobda shifokorga ikkinchi marta to'lanardi. Bunday xarajat
+   Xodimlar → Ulush orqali yuradi. */
+const linkedPayrollExpense = async (expenseId: string): Promise<boolean> => {
+    const [a, b, c] = await Promise.all([
+        prisma.doctorSharePayout.count({ where: { expenseId } }),
+        prisma.staffSalaryPayment.count({ where: { expenseId } }),
+        prisma.payrollLine.count({ where: { expenseId } }),
+    ]);
+    return a + b + c > 0;
+};
+const LINKED_EXPENSE_ERROR = "Bu xarajat ulush yoki oylik to'lovi — uni Kassada o'chirib yoki summasini o'zgartirib bo'lmaydi";
+
 app.put('/api/expenses/:id', authenticateToken, async (req, res) => {
     try {
         if (!(await assertOwnership(req, res, 'expense', req.params.id))) return;
 
         const { date, amount, category, title, method, note, doctorId, receptionistId, departmentId } = req.body;
+        if ((date !== undefined || amount !== undefined || category !== undefined || doctorId !== undefined)
+            && await linkedPayrollExpense(req.params.id)) {
+            const cur = await prisma.expense.findUnique({ where: { id: req.params.id } });
+            const changes = (date !== undefined && date !== cur?.date)
+                || (amount !== undefined && som(parseFloat(amount)) !== som(cur?.amount || 0))
+                || (category !== undefined && category !== cur?.category)
+                || (doctorId !== undefined && (doctorId || null) !== (cur?.doctorId || null));
+            if (changes) return res.status(409).json({ error: LINKED_EXPENSE_ERROR });
+        }
         if (category && !EXPENSE_CATEGORIES.includes(category)) {
             return res.status(400).json({ error: 'Noto\'g\'ri kategoriya' });
         }
@@ -3782,6 +3833,7 @@ app.put('/api/expenses/:id', authenticateToken, async (req, res) => {
 app.delete('/api/expenses/:id', authenticateToken, async (req, res) => {
     try {
         if (!(await assertOwnership(req, res, 'expense', req.params.id))) return;
+        if (await linkedPayrollExpense(req.params.id)) return res.status(409).json({ error: LINKED_EXPENSE_ERROR });
         await prisma.expense.delete({ where: { id: req.params.id } });
         res.json({ success: true });
     } catch (error) {

@@ -84,6 +84,26 @@ export const DoctorShares: React.FC<Props> = ({ doctors = [], clinicId, addToast
 
     useEffect(() => { load(); }, [load]);
 
+    /* Joriy oy: shu paytgacha ishlab topilgani beriladi (summa serverda, 2026-12-16) */
+    const giveOne = async (row: any) => {
+        if (!await confirmAction({
+            title: fill(t('doctorshares.giveConfirm'), row.name, formatMoney(row.payableNow)),
+            body: t('doctorshares.giveBody'),
+            confirmLabel: t('doctorshares.give'),
+        })) return;
+        setBusy(row.id);
+        try {
+            await api.hr.sharePayout(row.id, { method: 'Cash' });
+            addToast?.('success', fill(t('doctorshares.givenToast'), row.name));
+            await load();
+        } catch (e: any) {
+            toast.error(e?.data?.error || e?.message || t('ui.tolab_bolmadi'));
+            await load();
+        } finally {
+            setBusy('');
+        }
+    };
+
     const payOne = async (row: any) => {
         if (!await confirmAction({
             title: fill(t('doctorshares.x_x_uchun_x'), row.name, periodLabel(period), formatMoney(row.payable)),
@@ -106,9 +126,13 @@ export const DoctorShares: React.FC<Props> = ({ doctors = [], clinicId, addToast
        xato chiqqanda qaysi biri to'langani noaniq qolardi. Har biri
        o'zining xarajat yozuvi bilan chiqadi. */
     const payAll = async () => {
-        const rows = (data?.rows || []).filter((r: any) => r.payable > 0);
+        const rows = (data?.rows || []).filter((r: any) => (periodOpen ? r.payableNow : r.payable) > 0);
         if (!rows.length) return;
-        if (!await confirmAction({
+        if (!await confirmAction(periodOpen ? {
+            title: fill(t('doctorshares.giveAllConfirm'), rows.length, formatMoney(data.totals.payableNow)),
+            body: t('doctorshares.giveBody'),
+            confirmLabel: t('doctorshares.giveAll'),
+        } : {
             title: fill(t('doctorshares.x_ta_shifokorga_jami'), rows.length, formatMoney(data.totals.payable)),
             body: t('doctorshares.har_biri_alohida_xarajat'),
             confirmLabel: t('doctorshares.hammasiga_tolash'),
@@ -119,7 +143,8 @@ export const DoctorShares: React.FC<Props> = ({ doctors = [], clinicId, addToast
         const failed: string[] = [];
         for (const r of rows) {
             try {
-                await api.hr.pay('DOCTOR', r.id, { period, method: 'Cash' });
+                if (periodOpen) await api.hr.sharePayout(r.id, { method: 'Cash' });
+                else await api.hr.pay('DOCTOR', r.id, { period, method: 'Cash' });
                 done++;
             } catch (e: any) {
                 failed.push(`${r.name}: ${e?.data?.error || e?.message || t('doctorshares.xato')}`);
@@ -161,6 +186,9 @@ export const DoctorShares: React.FC<Props> = ({ doctors = [], clinicId, addToast
                 </div>
             </div>
 
+            {data && periodOpen && (
+                <p className="text-xs text-muted -mt-2">{t('doctorshares.periodOpen')}</p>
+            )}
             {data && (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div className="rounded-xl border border-line p-4">
@@ -177,19 +205,15 @@ export const DoctorShares: React.FC<Props> = ({ doctors = [], clinicId, addToast
                     </div>
                     <div className="rounded-xl border border-line p-4 flex items-center justify-between gap-3">
                         <div>
-                            <p className="text-xs text-muted">{t('doctorshares.tolanadi')}</p>
+                            <p className="text-xs text-muted">{periodOpen ? t('doctorshares.giveNow') : t('doctorshares.tolanadi')}</p>
                             <p className="text-2xl font-bold tabular-nums text-ink mt-1">
-                                {formatMoney(data.totals.payable)}
+                                {formatMoney(periodOpen ? (data.totals.payableNow || 0) : data.totals.payable)}
                             </p>
                         </div>
-                        {/* Ochiq oy to'lanmaydi: server 400 PERIOD_NOT_CLOSED qaytaradi —
-                            aks holda oyning qolgan kunlaridagi ulush yo'qolardi. */}
-                        {data.totals.payable > 0 && periodOpen && (
-                            <p className="text-xs text-muted max-w-[14rem] text-right">{t('doctorshares.periodOpen')}</p>
-                        )}
-                        {data.totals.payable > 0 && !periodOpen && (
+                        {/* Joriy oy — ishlab topilgani kunma-kun beriladi; o'tgan oy — yopiladi */}
+                        {(periodOpen ? data.totals.payableNow > 0 : data.totals.payable > 0) && (
                             <Button size="sm" onClick={payAll} disabled={!!busy}>
-                                {busy === 'all' ? <Loader2 className="w-4 h-4 animate-spin" /> : t('doctorshares.hammasiga')}
+                                {busy === 'all' ? <Loader2 className="w-4 h-4 animate-spin" /> : (periodOpen ? t('doctorshares.giveAll') : t('doctorshares.hammasiga'))}
                             </Button>
                         )}
                     </div>
@@ -210,8 +234,8 @@ export const DoctorShares: React.FC<Props> = ({ doctors = [], clinicId, addToast
                                 <tr className="text-left text-xs text-muted border-b border-line">
                                     <th className="py-3 px-4 font-medium">{t('common.doctor')}</th>
                                     <th className="py-3 px-4 font-medium text-right">{t('ui.hisoblangan')}</th>
-                                    <th className="py-3 px-4 font-medium text-right">{t('doctorshares.vedomost_orqali')}</th>
-                                    <th className="py-3 px-4 font-medium text-right">{t('doctorshares.tolanadi')}</th>
+                                    <th className="py-3 px-4 font-medium text-right">{t('doctorshares.given')}</th>
+                                    <th className="py-3 px-4 font-medium text-right">{periodOpen ? t('doctorshares.left') : t('doctorshares.tolanadi')}</th>
                                     <th className="py-3 px-4 font-medium w-40"></th>
                                 </tr>
                             </thead>
@@ -233,21 +257,37 @@ export const DoctorShares: React.FC<Props> = ({ doctors = [], clinicId, addToast
                                                 <span className="block text-[11px] text-faint">{r.itemCount} {t('ui.qator')}</span>
                                             )}
                                         </td>
-                                        <td className="py-3 px-4 text-right tabular-nums text-amber-600 dark:text-amber-400">
-                                            {r.paidViaRuns ? formatMoney(r.paidViaRuns) : <span className="text-faint">—</span>}
+                                        <td className="py-3 px-4 text-right tabular-nums text-emerald-600 dark:text-emerald-400">
+                                            {r.paidDaily ? formatMoney(r.paidDaily) : <span className="text-faint">—</span>}
+                                            {r.paidDailyCount > 1 && (
+                                                <span className="block text-[11px] text-faint">{fill(t('doctorshares.givenTimes'), r.paidDailyCount)}</span>
+                                            )}
+                                            {r.paidViaRuns > 0 && (
+                                                <span className="block text-[11px] text-amber-600 dark:text-amber-400">{fill(t('doctorshares.viaRunsShort'), formatMoney(r.paidViaRuns))}</span>
+                                            )}
                                         </td>
                                         <td className="py-3 px-4 text-right tabular-nums font-bold text-ink">
                                             {r.closed
                                                 ? <span className="text-emerald-600 dark:text-emerald-400 font-normal text-xs">
                                                     {t('visit.paidShort')} {formatMoney(r.paid)}
                                                 </span>
-                                                : r.payable ? formatMoney(r.payable) : <span className="text-faint font-normal">—</span>}
+                                                : (periodOpen ? r.payableNow : r.payable) ? formatMoney(periodOpen ? r.payableNow : r.payable) : <span className="text-faint font-normal">—</span>}
+                                            {r.overpaid > 0 && (
+                                                <span className="block text-[11px] font-normal text-danger">{fill(t('doctorshares.overpaid'), formatMoney(r.overpaid))}</span>
+                                            )}
                                         </td>
                                         <td className="py-3 px-4 text-right">
                                             {r.closed ? (
                                                 <span className="inline-flex items-center gap-1 text-xs text-emerald-600 dark:text-emerald-400">
                                                     <Check className="w-3.5 h-3.5" /> {t('ui.yopilgan')}
                                                 </span>
+                                            ) : periodOpen && r.payableNow > 0 ? (
+                                                <Button size="sm" variant="secondary"
+                                                    onClick={() => giveOne(r)} disabled={!!busy}>
+                                                    {busy === r.id
+                                                        ? <Loader2 className="w-4 h-4 animate-spin" />
+                                                        : <>{t('doctorshares.give')} · {formatMoney(r.payableNow)}</>}
+                                                </Button>
                                             ) : r.payable > 0 && !periodOpen ? (
                                                 <Button size="sm" variant="secondary"
                                                     onClick={() => payOne(r)} disabled={!!busy}>

@@ -243,6 +243,27 @@ export const StaffCard: React.FC<Props> = ({
         }
     };
 
+    /* Ulushni oy ichida berish (2026-12-16) — summa serverda hisoblanadi */
+    const giveShare = async () => {
+        if (!month?.share) return;
+        const ok = await confirmAction({
+            title: fill(t('doctorshares.giveConfirm'), month.staff?.name || '', formatMoney(month.share.payableNow)),
+            body: t('doctorshares.giveBody'),
+            confirmLabel: t('doctorshares.give'),
+        });
+        if (!ok) return;
+        setBusy(true);
+        try {
+            await api.hr.sharePayout(id!, { method: 'Cash' });
+            addToast?.('success', fill(t('doctorshares.givenToast'), month.staff?.name || ''));
+        } catch (e: any) {
+            toast.error(e?.data?.error || e?.message || t('ui.tolab_bolmadi'));
+        } finally {
+            await loadMonth();
+            setBusy(false);
+        }
+    };
+
     const printSlip = () => {
         if (!month) return;
         const ok = printSalarySlip({
@@ -617,6 +638,23 @@ export const StaffCard: React.FC<Props> = ({
                                                                     {t('staffcard.eski_vedomost_orqali_tolangan')}{formatMoney(month.share.paidViaRuns)}
                                                                 </p>
                                                             )}
+                                                            {/* Oy ichida berilgani — sana va summa bilan */}
+                                                            {month.share.dailyPaid > 0 && (
+                                                                <div className="text-[11px] text-emerald-700 dark:text-emerald-400" data-testid="share-payouts">
+                                                                    <p>{t('doctorshares.givenList')}: −{formatMoney(month.share.dailyPaid)}</p>
+                                                                    <ul className="mt-0.5 space-y-0.5 text-faint">
+                                                                        {(month.share.payouts || []).map((p: any) => (
+                                                                            <li key={p.id} className="flex justify-between gap-2 tabular-nums">
+                                                                                <span>{formatDate(p.paidAt)}{p.paidByName ? ` · ${p.paidByName}` : ''}</span>
+                                                                                <span>{formatMoney(p.amount)}</span>
+                                                                            </li>
+                                                                        ))}
+                                                                    </ul>
+                                                                </div>
+                                                            )}
+                                                            {month.share.overpaid > 0 && (
+                                                                <p className="text-[11px] text-danger">{fill(t('doctorshares.overpaid'), formatMoney(month.share.overpaid))}</p>
+                                                            )}
                                                         </div>
                                                     )}
                                                     <div className="flex items-center justify-between text-sm">
@@ -643,7 +681,19 @@ export const StaffCard: React.FC<Props> = ({
                                                             {formatMoney(month.due)}
                                                         </span>
                                                     </div>
-                                                    {!paid && (
+                                                    {/* Shifokor, joriy oy: ishlab topilgani bugun beriladi,
+                                                        oy esa yopilganda (fix, bonus, jarima bilan) */}
+                                                    {!paid && isDoctor && month.isCurrent && (
+                                                        <>
+                                                            <Button className="w-full" onClick={giveShare}
+                                                                disabled={busy || !(month.share?.payableNow > 0)}>
+                                                                <Wallet className="w-4 h-4 mr-2" />
+                                                                {t('doctorshares.give')}{month.share?.payableNow > 0 ? ` · ${formatMoney(month.share.payableNow)}` : ''}
+                                                            </Button>
+                                                            <p className="text-[11px] text-faint">{t('doctorshares.periodOpen')}</p>
+                                                        </>
+                                                    )}
+                                                    {!paid && !(isDoctor && month.isCurrent) && (
                                                         <Button className="w-full" onClick={paySalary}
                                                             disabled={busy || !(month.due > 0)}>
                                                             <Wallet className="w-4 h-4 mr-2" />
