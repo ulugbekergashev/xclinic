@@ -9,7 +9,9 @@
      4. Ikki marta bekor qilish — 404/409, pul ikki marta qaytmaydi.
      5. Registrator — o'z to'lovini 15 daqiqa ichida tuzatadi; o'tgan kunni
         bekor qilib bo'lmaydi (NOT_TODAY).
-     6. Qaytarish yozilgan chekni bekor qilib bo'lmaydi (HAS_REFUND).
+     6. Bugun qaytarilgan chek: avval so'raydi (NEEDS_REFUND_CONFIRM), tasdiqlansa
+        to'lov ham, qaytarish ham o'chadi — kassa va avans to'lovdan oldingi holatda.
+        Boshqa chek bilan ham to'langan qator — baribir 409 HAS_REFUND.
 
    Ishga tushirish: cd backend && T_ONLY=paycorrect npm run test:api
 */
@@ -129,10 +131,33 @@ async function main() {
 
     console.log('\n═══ 6. QAYTARISH YOZILGAN CHEK ═════════════════════════');
     const c6 = await newCharge('Qaytarilgan', 100000);
+    const cash6 = await expectedCash();
     const tx6 = await pay(c6, 100000, 'Cash');
     await api('POST', `/charges/${c6}/refund`, { amount: 40000, method: 'Cash', reason: 'sinov' });
+    ok('qaytarishdan keyin kassada +60 000', (await expectedCash()) - cash6 === 60000, `${(await expectedCash()) - cash6}`);
     r = await api('POST', `/transactions/${tx6}/void`, {});
-    ok("qisman qaytarilgan chek — 409, pul ikki marta qaytmaydi", r.status === 409 && r.data?.code === 'HAS_REFUND', `${r.status} ${r.data?.code}`);
+    ok("qaytarilgan chek — avval so'raydi (409 NEEDS_REFUND_CONFIRM, 40 000)",
+        r.status === 409 && r.data?.code === 'NEEDS_REFUND_CONFIRM' && r.data?.refunded === 40000, `${r.status} ${JSON.stringify(r.data)}`);
+    ok('so\'ralganda hech narsa o\'zgarmadi', (await expectedCash()) - cash6 === 60000 && (await charge(c6))?.paidAmount === 60000);
+    r = await api('POST', `/transactions/${tx6}/void`, { withRefunds: true, reason: 'adashib' });
+    ok('tasdiqlansa — 200', r.status === 200, `${r.status} ${JSON.stringify(r.data).slice(0, 160)}`);
+    const ch6 = await charge(c6);
+    ok("qator to'lanmagan, paidAmount 0", ch6?.status === 'Unpaid' && Math.round(ch6?.paidAmount || 0) === 0, JSON.stringify(ch6).slice(0, 120));
+    ok("kassa to'lovdan oldingi holatda", (await expectedCash()) === cash6, `${await expectedCash()} vs ${cash6}`);
+    const txs6 = (await api('GET', '/transactions')).data || [];
+    ok("to'lov ham, qaytarish cheki ham yo'q", !txs6.some((t: any) => t.id === tx6 || (t.type === 'Refund' && String(t.service).includes(`Qaytarilgan ${tag}`))));
+    ok('jurnalda «qaytarish ham o\'chirildi»', (await audit()).some((a: any) => a.action === 'Void' && a.entityId === tx6 && /qaytarish ham o'chirildi: 40 000/.test(a.summary)));
+    /* Avansga qaytarilgan bo'lsa — avansdan qayta ayiriladi */
+    const c6c = await newCharge('Avansga qaytgan', 70000);
+    const tx6c = await pay(c6c, 70000, 'Cash');
+    const balA6 = (await api('GET', `/patients/${patientId}`)).data?.balance || 0;
+    await api('POST', `/charges/${c6c}/refund`, { amount: 70000, method: 'Balance', reason: 'sinov' });
+    const balB6 = (await api('GET', `/patients/${patientId}`)).data?.balance || 0;
+    r = await api('POST', `/transactions/${tx6c}/void`, { withRefunds: true });
+    const balC6 = (await api('GET', `/patients/${patientId}`)).data?.balance || 0;
+    ok('avansga qaytarilgan: o\'chirilsa avans ham joyiga qaytadi', r.status === 200 && Math.round(balB6 - balA6) === 70000 && Math.round(balC6 - balA6) === 0, `${r.status} ${balA6} → ${balB6} → ${balC6}`);
+    r = await api('POST', `/transactions/${tx6c}/void`, { withRefunds: true });
+    ok('ikkinchi marta — 404', r.status === 404, `${r.status}`);
     /* Xavfsizlik sharhi: 100 to'landi, 50 qaytarildi, yana 50 to'landi — birinchi
        chek bekor qilinsa paidAmount yetadi, lekin kassada 100 ortiqcha qolardi */
     const c6b = await newCharge('Qaytarib qayta', 100000);

@@ -95,9 +95,23 @@ export const PaymentFixModal: React.FC<Props> = ({ tx, onClose, onChanged, onRep
         if (busy) return;
         if (!(await confirmAction({ title: t('edit.delete'), body: t('edit.deleteConfirm'), confirmLabel: t('edit.delete') }))) return;
         setBusy(true); setError('');
+        /* Bemorsiz (kassada tanlab to'langan) xizmat qarz bo'lib qolmasin — o'zi ham o'chadi */
+        const opts = { reason: reason.trim() || undefined, cancelLines: !tx.patientId };
         try {
-            /* Bemorsiz (kassada tanlab to'langan) xizmat qarz bo'lib qolmasin — o'zi ham o'chadi */
-            const r = await api.transactions.voidPayment(tx.id, { reason: reason.trim() || undefined, cancelLines: !tx.patientId });
+            let r;
+            try {
+                r = await api.transactions.voidPayment(tx.id, opts);
+            } catch (e: any) {
+                /* Shu xizmatdan bugun pul qaytarilgan — qaytarish ham birga o'chadi, avval so'raymiz */
+                if (e?.data?.code !== 'NEEDS_REFUND_CONFIRM') throw e;
+                const ok = await confirmAction({
+                    title: t('edit.delete'),
+                    body: t('fix.withRefund').replace('{0}', formatNumber(Number(e.data.refunded) || 0)),
+                    confirmLabel: t('edit.delete'),
+                });
+                if (!ok) return;
+                r = await api.transactions.voidPayment(tx.id, { ...opts, withRefunds: true });
+            }
             toast.success(t('edit.deleted'));
             onChanged('void', tx.id);
             const repay = (r?.unpaidLines?.length || 0) > 0 && !!tx.patientId && onRepay;

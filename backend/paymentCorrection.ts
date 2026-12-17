@@ -52,7 +52,7 @@ export const methodUz = (m: string) => METHOD_UZ[m] || m;
 const money = (n: number) => Math.round(n || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 
 class Refusal extends Error {
-    constructor(public status: number, message: string, public code: string) { super(message); }
+    constructor(public status: number, message: string, public code: string, public extra?: Record<string, unknown>) { super(message); }
 }
 
 type Deps = {
@@ -95,6 +95,88 @@ export function canCorrect(opts: {
     };
 }
 
+/**
+ * Bugungi to'lovni o'chirishda shu xizmatlardan BUGUN qilingan qaytarishlar.
+ *
+ * Egasi (2026-12-17, telefondan): «bu nima endi?» — kassir to'lovni «Qaytarish»
+ * bilan qaytargan, keyin to'lovni o'chirmoqchi bo'lgan va «Qaytarish dan
+ * foydalaning» degan tushunarsiz rad olgan. Qaytarishni bekor qiladigan tugma
+ * yo'q edi — kassir boshi berk ko'chada qolardi.
+ *
+ * Endi: to'lov ham, uning bugungi qaytarishi ham BIRGA o'chadi (kassa sof
+ * holatda: «hech narsa bo'lmagan»). Avval so'raladi: `withRefunds` bo'lmasa —
+ * 409 NEEDS_REFUND_CONFIRM va qaytarilgan summa, oyna tasdiq so'raydi.
+ *
+ * Rad: qaytarish o'tgan kunda bo'lsa (yopilgan kassa o'zgarmasin) yoki xizmat
+ * bir necha chek bilan to'langan bo'lsa (qaytarish qaysi chekniki — noma'lum).
+ * Qaytarilgan summa (so'm) qaytadi; tranzaksiya ICHIDA chaqiriladi.
+ */
+async function undoTodaysRefunds(db: any, tx: any, chargeIds: string[], confirmed: boolean): Promise<number> {
+    const refunds = await db.chargePayment.findMany({ where: { chargeId: { in: chargeIds }, kind: { not: 'Payment' } } });
+    if (!refunds.length) return 0;
+    const total = Math.round(refunds.reduce((s: number, r: any) => s + Math.abs(r.amount || 0), 0));
+    const otherPays = await db.chargePayment.count({
+        where: { chargeId: { in: chargeIds }, kind: 'Payment', transactionId: { not: tx.id } },
+    });
+    if (otherPays) {
+        throw new Refusal(409,
+            `Bu xizmatdan ${money(total)} so'm qaytarilgan va u boshqa chek bilan ham to'langan — bu chekni alohida o'chirib bo'lmaydi. `
+            + "To'lov ham, qaytarish ham kassada turibdi, hisob to'g'ri.", 'HAS_REFUND');
+    }
+    const refundTxIds = [...new Set(refunds.map((r: any) => r.transactionId))] as string[];
+    const refundTxs = await db.transaction.findMany({ where: { id: { in: refundTxIds } } });
+    const today = tashkentDateStr();
+    const old = refundTxs.find((r: any) => r.date !== today);
+    if (old) {
+        throw new Refusal(409,
+            `Bu xizmatdan ${old.date} kuni ${money(total)} so'm qaytarilgan — o'tgan kungi qaytarishni o'chirib bo'lmaydi. `
+            + "To'lov ham, qaytarish ham kassada turibdi, hisob to'g'ri.", 'HAS_REFUND');
+    }
+    /* Qaytarish chekida boshqa xizmat qatori ham bo'lsa — uni buzmaymiz */
+    const foreign = await db.chargePayment.count({
+        where: { transactionId: { in: refundTxIds }, chargeId: { notIn: chargeIds } },
+    });
+    if (foreign) {
+        throw new Refusal(409, "Qaytarish boshqa xizmatlar bilan birga yozilgan — bu chekni o'chirib bo'lmaydi", 'HAS_REFUND');
+    }
+    if (!confirmed) {
+        throw new Refusal(409,
+            `Bu to'lovdan bugun ${money(total)} so'm qaytarilgan. O'chirsangiz, qaytarish ham o'chadi.`,
+            'NEEDS_REFUND_CONFIRM', { refunded: total });
+    }
+    for (const rtx of refundTxs) {
+        const moves = await db.cashMovement.findMany({ where: { transactionId: rtx.id } });
+        /* Avansga qaytarilgan bo'lsa — avansdan qayta ayiriladi (ishlatilgan bo'lsa — rad) */
+        for (const m of moves) {
+            if (m.method === 'Balance' && rtx.patientId) {
+                const dec = await db.patient.updateMany({
+                    where: { id: rtx.patientId, balance: { gte: m.amount - EPS } },
+                    data: { balance: { decrement: m.amount } },
+                });
+                if (dec.count === 0) throw new Refusal(409, "Avansga qaytarilgan pul ishlatib bo'lingan — o'chirib bo'lmaydi", 'ADVANCE_SPENT');
+            }
+        }
+        await db.cashMovement.deleteMany({ where: { transactionId: rtx.id } });
+    }
+    for (const r of refunds) {
+        const c = await db.visitCharge.findUnique({ where: { id: r.chargeId } });
+        if (!c) continue;
+        const paid = Math.round(((c.paidAmount || 0) + Math.abs(r.amount || 0)) * 100) / 100;
+        const upd = await db.visitCharge.updateMany({
+            where: { id: c.id, paidAmount: c.paidAmount },
+            data: {
+                paidAmount: paid,
+                status: c.status === 'Cancelled' ? 'Cancelled' : paid >= c.total - 0.001 ? 'Paid' : 'Unpaid',
+            },
+        });
+        if (upd.count === 0) throw new Refusal(409, "Qator oradan o'zgardi — qayta urinib ko'ring", 'CHARGE_CHANGED');
+    }
+    await db.chargePayment.deleteMany({ where: { id: { in: refunds.map((r: any) => r.id) } } });
+    const gone = await db.transaction.deleteMany({ where: { id: { in: refundTxIds }, type: 'Refund' } });
+    if (gone.count !== refundTxIds.length) throw new Refusal(409, "Qaytarish oradan o'zgardi — qayta urinib ko'ring", 'TX_CHANGED');
+    return total;
+}
+
 export function registerPaymentCorrectionRoutes(app: any, deps: Deps) {
     const { prisma, authenticateToken: auth, getScopedClinicId, writeCashAudit } = deps;
 
@@ -105,7 +187,7 @@ export function registerPaymentCorrectionRoutes(app: any, deps: Deps) {
                 if (!clinicId) return res.status(400).json({ error: 'clinicId aniqlanmadi' });
                 await fn(req, res, clinicId);
             } catch (e: any) {
-                if (e instanceof Refusal) return res.status(e.status).json({ error: e.message, code: e.code });
+                if (e instanceof Refusal) return res.status(e.status).json({ ...(e.extra || {}), error: e.message, code: e.code });
                 console.error(`[POST ${path}]`, e?.message || e);
                 res.status(500).json({ error: "To'lovni tuzatib bo'lmadi" });
             }
@@ -332,6 +414,7 @@ export function registerPaymentCorrectionRoutes(app: any, deps: Deps) {
         const { owner } = await gate(req, tx0, 'payDelete');
         const reason = reasonOf(req.body?.reason);
         const cancelLines = req.body?.cancelLines === true;
+        const withRefunds = req.body?.withRefunds === true;
 
         const outcome = await prisma.$transaction(async (db: any) => {
             /* Hammasi tranzaksiya ICHIDA qayta o'qiladi — ikki marta bosish
@@ -343,9 +426,9 @@ export function registerPaymentCorrectionRoutes(app: any, deps: Deps) {
                O'ZIDA qaytarish bormi — shu tekshiriladi. Aks holda: 100 to'landi, 50
                qaytarildi, yana 50 to'landi, birinchisi bekor — kassada 100 ortiqcha. */
             const chargeIds = parts.map((p: any) => p.chargeId);
-            if (chargeIds.length && await db.chargePayment.count({ where: { chargeId: { in: chargeIds }, kind: { not: 'Payment' } } })) {
-                throw new Refusal(409, "Bu xizmatdan pul qaytarilgan — tuzatish uchun «Qaytarish» dan foydalaning", 'HAS_REFUND');
-            }
+            const refundsUndone = chargeIds.length
+                ? await undoTodaysRefunds(db, tx, chargeIds, withRefunds)
+                : 0;
             /* Bo'lib to'lash jadvalidagi to'lov — jadval (to'langan oy, jami, holat)
                bilan bog'langan; uni shartnomaning o'zida tuzatish kerak */
             if (await db.installmentItem.count({ where: { transactionId: tx.id } })) {
@@ -404,10 +487,10 @@ export function registerPaymentCorrectionRoutes(app: any, deps: Deps) {
             }
             /* Kassa harakati shu chekka bog'langan bo'lsa (masalan, qaytim) — havola uziladi */
             await db.cashMovement.updateMany({ where: { transactionId: tx.id }, data: { transactionId: null } });
-            return { tx, lines };
+            return { tx, lines, refundsUndone };
         }, { timeout: 15000, maxWait: 10000 });
 
-        const { tx, lines } = outcome as { tx: any; lines: { id: string; name: string; cancelled: boolean }[] };
+        const { tx, lines, refundsUndone } = outcome as { tx: any; lines: { id: string; name: string; cancelled: boolean }[]; refundsUndone: number };
         const who = oneLine(req.user?.name) || 'xodim';
         const lineText = lines.length
             ? ` · qatorlar: ${lines.map(l => l.name + (l.cancelled ? ' (bekor)' : '')).join(', ')}`.slice(0, 300)
@@ -415,12 +498,14 @@ export function registerPaymentCorrectionRoutes(app: any, deps: Deps) {
         await writeCashAudit({
             clinicId, date: tx.date, action: 'Void', entityType: 'Transaction', entityId: tx.id,
             summary: `${tx.patientName}: ${money(tx.amount)} (${methodUz(tx.type)}) bekor qilindi${lineText}`
+                + (refundsUndone ? ` · qaytarish ham o'chirildi: ${money(refundsUndone)}` : '')
                 + (reason ? ` · sabab: ${reason}` : ''),
             user: req.user,
         });
         if (!owner) {
             void alertOwner(clinicId,
                 `⚠️ To'lov bekor qilindi\n${oneLine(tx.patientName)} · ${money(tx.amount)} so'm (${methodUz(tx.type)}) · ${tx.date}\n`
+                + (refundsUndone ? `Qaytarish ham o'chirildi: ${money(refundsUndone)} so'm\n` : '')
                 + `Kim: ${who}${reason ? `\nSabab: ${reason}` : ''}`);
         }
         emitEvent(clinicId, 'charge.changed', { id: tx.id });

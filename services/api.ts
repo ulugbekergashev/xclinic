@@ -3408,7 +3408,7 @@ export const api = {
             }
             return fetchJson<Transaction>(`/transactions/${id}/edit`, { method: 'POST', body: JSON.stringify(data) });
         },
-        voidPayment: (id: string, opts: { reason?: string; cancelLines?: boolean } = {}) => {
+        voidPayment: (id: string, opts: { reason?: string; cancelLines?: boolean; withRefunds?: boolean } = {}) => {
             if (isDemoMode()) {
                 const i = DEMO_TRANSACTIONS.findIndex(t => t.id === id);
                 if (i === -1) return Promise.reject(new Error('Chek topilmadi'));
