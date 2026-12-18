@@ -100,6 +100,7 @@ async function main() {
     await bedDaysOnDischarge(token);
     await manualCharges(token);
     await deleteBeds(token, ward.data.id, beds[0].id);
+    await deleteWard(token, ward.data.id, beds[0].id);
 
     finish();
 }
@@ -129,6 +130,60 @@ async function deleteBeds(token: string, wardId: string, usedBedId: string) {
     const kept = await call('DELETE', `/beds/${usedBedId}`, undefined, recToken);
     ok("bemor yotgan koyka o'chmaydi (409)", kept.status === 409 && kept.data?.code === 'BED_HAS_HISTORY',
         `status ${kept.status}: ${JSON.stringify(kept.data).slice(0, 120)}`);
+}
+
+/* PALATANI O'CHIRISH (2026-12-18, egasi: «palatalarni stasionardan o'chirish
+   funksiyasi»). Bemor yotgan palata o'chmaydi; yangi palata butunlay
+   o'chadi; tarixi bor palata ro'yxatdan yo'qoladi (arxiv) va unga endi
+   yotqizib bo'lmaydi; ruxsati yo'q registrator o'chira olmaydi. */
+async function deleteWard(token: string, usedWardId: string, usedBedId: string) {
+    console.log("\n═══ 10. PALATANI O'CHIRISH ═══");
+    const tag = String(Date.now()).slice(-6);
+    const fresh = await call('POST', '/wards', { name: `Yangi palata ${tag}`, floor: '2-qavat', kind: 'Umumiy', dailyRate: 50000, bedCount: 2 }, token);
+    ok('yangi palata yaratildi', fresh.status === 200 && !!fresh.data?.id, `status ${fresh.status}`);
+    if (!fresh.data?.id) return;
+
+    const recUser = `wardrec${tag}`;
+    await call('POST', '/receptionists', { firstName: 'Palata', lastName: `Reg${tag}`, phone: uniquePhone(), username: recUser, password: 'testpass123' }, token);
+    const recToken = (await call('POST', '/auth/login', { username: recUser, password: 'testpass123' })).data?.token;
+    if (recToken) {
+        const denied = await call('DELETE', `/wards/${fresh.data.id}`, undefined, recToken);
+        ok("sozlama ruxsati yo'q registrator o'chira olmaydi (403)", denied.status === 403, `status ${denied.status}`);
+    }
+
+    const pt = (await call('POST', '/patients', { firstName: 'Palata', lastName: `Yotgan${tag}`, gender: 'Male', phone: uniquePhone(), force: true }, token)).data;
+    const adm = await call('POST', '/admissions', { patientId: pt?.id, patientName: 'Palata Yotgan', bedId: fresh.data.beds[0].id, dailyRate: 50000 }, token);
+    ok('bemor yangi palataga yotqizildi', adm.status === 200, `status ${adm.status}`);
+    const busy = await call('DELETE', `/wards/${fresh.data.id}`, undefined, token);
+    ok("bemor yotgan palata o'chmaydi (409 WARD_OCCUPIED)", busy.status === 409 && busy.data?.code === 'WARD_OCCUPIED',
+        `status ${busy.status}: ${JSON.stringify(busy.data).slice(0, 120)}`);
+    if (adm.data?.id) await call('POST', `/admissions/${adm.data.id}/discharge`, { confirmDebt: true }, token);
+
+    const empty = await call('POST', '/wards', { name: `Bo'sh palata ${tag}`, floor: '2-qavat', kind: 'Umumiy', dailyRate: 50000, bedCount: 1 }, token);
+    const hard = await call('DELETE', `/wards/${empty.data?.id}`, undefined, token);
+    ok("hech kim yotmagan palata butunlay o'chdi", hard.status === 200 && hard.data?.archived === false, `status ${hard.status}: ${JSON.stringify(hard.data)}`);
+
+    const arch = await call('DELETE', `/wards/${usedWardId}`, undefined, token);
+    ok("tarixi bor palata arxivga o'tdi", arch.status === 200 && arch.data?.archived === true, `status ${arch.status}: ${JSON.stringify(arch.data)}`);
+    const list = (await call('GET', '/wards', undefined, token)).data || [];
+    ok("o'chirilgan palatalar ro'yxatda yo'q", !list.some((w: any) => [usedWardId, empty.data?.id].includes(w.id)));
+    ok('ikkinchi palata ro\'yxatda qoldi', list.some((w: any) => w.id === fresh.data.id));
+
+    /* Ko'chirilgan bemorning eski koykasi faqat ko'chirish yozuvida qoladi —
+       palata baribir arxivga o'tadi (500 emas) */
+    const moveWard = await call('POST', '/wards', { name: `Ko'chirish ${tag}`, floor: '3-qavat', kind: 'Umumiy', dailyRate: 50000, bedCount: 1 }, token);
+    const mv = await call('POST', '/admissions', { patientId: pt?.id, patientName: 'Palata Yotgan', bedId: moveWard.data?.beds?.[0]?.id, dailyRate: 50000 }, token);
+    const tr = await call('POST', `/admissions/${mv.data?.id}/transfer`, { toBedId: fresh.data.beds[1].id, reason: 'sinov' }, token);
+    ok("bemor boshqa palataga ko'chirildi", tr.status === 200, `status ${tr.status}: ${JSON.stringify(tr.data).slice(0, 120)}`);
+    if (mv.data?.id) await call('POST', `/admissions/${mv.data.id}/discharge`, { confirmDebt: true }, token);
+    const delMoved = await call('DELETE', `/wards/${moveWard.data?.id}`, undefined, token);
+    ok("faqat ko'chirish izi bor palata — arxivga (500 emas)", delMoved.status === 200 && delMoved.data?.archived === true,
+        `status ${delMoved.status}: ${JSON.stringify(delMoved.data).slice(0, 120)}`);
+
+    const into = await call('POST', '/admissions', { patientId: pt?.id, patientName: 'Palata Yotgan', bedId: usedBedId, dailyRate: 50000 }, token);
+    ok("o'chirilgan palata koykasiga yotqizib bo'lmaydi (409)", into.status === 409, `status ${into.status}: ${JSON.stringify(into.data).slice(0, 120)}`);
+    const again = await call('DELETE', `/wards/${usedWardId}`, undefined, token);
+    ok('qayta o\'chirish — 404', again.status === 404, `status ${again.status}`);
 }
 
 /* HISOBGA QO'LDA QATOR — nom va summa (`POST /admissions/:id/charges`).

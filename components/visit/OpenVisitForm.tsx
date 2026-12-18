@@ -5,9 +5,10 @@ import { api } from '../../services/api';
 import { useLanguage, fill } from '../../context/LanguageContext';
 import { formatNumber } from '../../utils/format';
 import { todayISO } from '../../utils/dateUtils';
-import { pickableDoctors } from '../DoctorPicker';
+import { pickableDoctors, worksInDepartment, doctorDepartmentIds } from '../DoctorPicker';
 import { inputCls } from './sheetParts';
 import { ReferrerField, referrerFields, rememberReferrer } from './ReferrerField';
+import { useTicketPrinter } from '../../hooks/useTicketPrinter';
 
 /* ── BUGUN QABUL OCHILMAGAN ──────────────────────────────────────────────────
    «Bugungi qabul» qutisining bo'sh holati. To'rt maydon: Bo'lim → Shifokor →
@@ -52,6 +53,8 @@ export const OpenVisitForm: React.FC<Props> = ({
     const ids = useId();
     const [form, setForm] = useState(EMPTY);
     const [busy, setBusy] = useState(false);
+    /* Navbatga qo'yilgan qabul — talon shu kompyuterda avtomatik chiqadi */
+    const { autoPrint: autoPrintTicket } = useTicketPrinter({ doctors, departments });
 
     /* Qabul faqat KLINIK va DIAGNOSTIK bo'limlarga ochiladi. Laboratoriya
        va dorixona navbat olmaydi — ularga yo'llanma bilan boriladi. */
@@ -89,8 +92,17 @@ export const OpenVisitForm: React.FC<Props> = ({
         const list = departmentId ? pickableDoctors(doctors, departmentId) : [];
         /* Klinik bo'limda yagona shifokor — so'rab o'tirmaymiz */
         const only = next?.type !== 'DIAGNOSTIC' && list.length === 1 ? list[0].id : '';
-        setForm(f => ({ ...f, departmentId, doctorId: only, serviceId: '' }));
+        /* Shifokor o'z bo'limlaridan birini tanlasa — o'zi qoladi
+           (stomatolog rentgen bo'limini tanladi: shifokor yana o'zi). */
+        const mine = me && departmentId && worksInDepartment(me, departmentId) ? me.id : '';
+        setForm(f => ({ ...f, departmentId, doctorId: mine || only, serviceId: '' }));
     };
+
+    /* Shifokor bir nechta bo'limda ishlasa (0055) — tezkor qatorda bo'limlari
+       chip bo'lib turadi: bitta bosish bilan qabul o'sha bo'limga ochiladi. */
+    const myDepts = me
+        ? doctorDepartmentIds(me).map(id => bookable.find(d => d.id === id)).filter((d): d is Department => !!d)
+        : [];
 
     const doctor = doctors.find(d => d.id === form.doctorId);
     const canOpen = !!form.departmentId && (isDiagnostic || !!form.doctorId);
@@ -116,6 +128,8 @@ export const OpenVisitForm: React.FC<Props> = ({
                 ...referrerFields(form.referrer),
             } as any);
             rememberReferrer(form.referrer);
+            /* Shifokor o'ziga ochsa (bemor oldida) — talon kerak emas */
+            if (!forMe) void autoPrintTicket({ ...created, patient: (created as any).patient || patient });
             if (form.serviceId) {
                 try { await api.visits.addProcedure(created.id, { serviceId: Number(form.serviceId) }); }
                 catch { addToast('info', t('visit.serviceNotAdded')); }
@@ -149,7 +163,22 @@ export const OpenVisitForm: React.FC<Props> = ({
                 {quick ? (
                     <div className="flex flex-wrap items-center justify-between gap-3">
                         <p className="min-w-0 text-sm text-ink">
-                            <span className="font-semibold">{dept?.name}</span>
+                            {myDepts.length > 1 ? (
+                                <span role="group" aria-label={t('reception.department')} className="inline-flex flex-wrap gap-1.5 align-middle mr-1">
+                                    {myDepts.map(d => {
+                                        const on = d.id === form.departmentId;
+                                        return (
+                                            <button key={d.id} type="button" aria-pressed={on} data-testid="my-dept"
+                                                onClick={() => setForm(f => ({ ...f, departmentId: d.id, serviceId: '' }))}
+                                                className={`h-8 px-3 rounded-full border text-[13px] transition-colors ${on
+                                                    ? 'border-primary-500/50 bg-primary-500/10 text-primary-700 dark:text-primary-300 font-semibold'
+                                                    : 'border-line bg-surface text-muted font-medium hover:text-ink hover:bg-elevated'}`}>
+                                                {d.name}
+                                            </button>
+                                        );
+                                    })}
+                                </span>
+                            ) : <span className="font-semibold">{dept?.name}</span>}
                             <span className="text-muted"> · Dr. {nameOf(me!)}</span>
                             <button type="button" onClick={() => setCustom(true)}
                                 className="ml-2 text-sm font-semibold text-primary-700 dark:text-primary-300 hover:underline">

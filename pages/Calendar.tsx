@@ -14,6 +14,7 @@ import { DoctorChips } from '../components/calendar/DoctorChips';
 import { BookingRequests } from '../components/calendar/BookingRequests';
 import { api } from '../services/api';
 import { markAppointmentArrived } from '../utils/arrival';
+import { useTicketPrinter } from '../hooks/useTicketPrinter';
 import { useNavigate } from 'react-router-dom';
 import { permsFor } from '../utils/accessControl';
 import { useLanguage, fill } from '../context/LanguageContext';
@@ -343,6 +344,8 @@ export const Calendar: React.FC<CalendarProps> = ({
     : displayKeys.includes(todayKey);
 
   const [arriving, setArriving] = useState<string | null>(null);
+  /* «Keldi» — bemor navbatga tushdi: talon shu kompyuterda avtomatik chiqadi */
+  const { autoPrint: autoPrintTicket } = useTicketPrinter({ doctors });
   const navigate = useNavigate();
 
   const handleArrived = async (appt: Appointment) => {
@@ -350,6 +353,7 @@ export const Calendar: React.FC<CalendarProps> = ({
     try {
       const r = await markAppointmentArrived(appt, { doctors, services });
       if (r.appointmentNotClosed) toast.error(t('calendar.qabul_ochildi_holat_yangilanmadi'));
+      void autoPrintTicket(r.visit);
       setSelectedAppointment(null);
       /* Darhol bemor kartasiga — qabul o'sha yerda olib boriladi. */
       navigate(`/patients/${appt.patientId}?visit=${r.visit.id}`);

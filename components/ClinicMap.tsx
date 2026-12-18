@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { LayoutGroup, MotionConfig, motion } from 'motion/react';
-import { Armchair, ArrowRight, Check, ChevronDown, ChevronRight, ChevronUp, Clock, Footprints, Loader2, Undo2, UserX, Volume2 } from 'lucide-react';
+import { Armchair, ArrowRight, Check, ChevronDown, ChevronRight, ChevronUp, Clock, Footprints, Loader2, Printer, Undo2, UserX, Volume2 } from 'lucide-react';
 import { Appointment, Department, Doctor, Service, Visit } from '../types';
 import { Card } from './Common';
 import { LiveTimer } from './LiveTimer';
@@ -61,6 +61,8 @@ interface ClinicMapProps {
     onNoShow?: (a: Appointment) => Promise<void>;
     /** «Chaqirish» — navbat tablosi va ovoz shu holatdan ishlaydi */
     onCall?: (v: Visit) => Promise<void>;
+    /** Navbat talonini qayta chiqarish — navbatdagi bemor belgisi burchagida */
+    onPrintTicket?: (v: Visit) => Promise<unknown>;
     /** «Kirdi» — bemor kabinetga kirdi */
     onEnter?: (v: Visit) => Promise<void>;
     /** Bo'sh kabinetdagi asosiy tugma yozuvi. Berilmasa — «Kirdi» (registratorning amali);
@@ -160,7 +162,7 @@ const Name: React.FC<{ name: string; onOpen?: () => void; className?: string; sh
 
 export const ClinicMap: React.FC<ClinicMapProps> = ({
     title, pinDoctorId, visits, appointments, doctors, departments, services,
-    onPatientClick, onOpenVisit, onArrived, onNoShow, onCall, onEnter, enterLabel, onUndoEnter, onSeeAll, collapsible, dueOf, footer, hintsOf,
+    onPatientClick, onOpenVisit, onArrived, onNoShow, onCall, onPrintTicket, onEnter, enterLabel, onUndoEnter, onSeeAll, collapsible, dueOf, footer, hintsOf,
 }) => {
     const { t } = useLanguage();
     const now = useNow(30000);
@@ -532,6 +534,19 @@ export const ClinicMap: React.FC<ClinicMapProps> = ({
                             className="absolute -bottom-1.5 -left-4 w-[22px] h-[22px] rounded-full border border-line bg-surface shadow-sm grid place-items-center text-muted hover:text-primary-600 hover:border-primary-300 dark:hover:text-primary-300 disabled:opacity-50 transition-colors"
                         >
                             {pending === `call:${v.id}` ? <Loader2 className="w-3 h-3 animate-spin" /> : <Volume2 className="w-3 h-3" />}
+                        </button>
+                    )}
+                    {onPrintTicket && (
+                        <button
+                            type="button"
+                            onClick={() => run(`print:${v.id}`, async () => { await onPrintTicket(v); })}
+                            disabled={!!pending}
+                            title={t('today.talon_chiqarish')}
+                            aria-label={`${name}: ${t('today.talon_chiqarish')}`}
+                            data-testid="ticket-reprint"
+                            className="absolute -bottom-1.5 -right-4 w-[22px] h-[22px] rounded-full border border-line bg-surface shadow-sm grid place-items-center text-muted hover:text-primary-600 hover:border-primary-300 dark:hover:text-primary-300 disabled:opacity-50 transition-colors"
+                        >
+                            {pending === `print:${v.id}` ? <Loader2 className="w-3 h-3 animate-spin" /> : <Printer className="w-3 h-3" />}
                         </button>
                     )}
                     <span aria-hidden="true" className={`absolute -top-1.5 -right-2 min-w-[20px] h-5 px-1 rounded-full border-2 border-amber-50 dark:border-surface text-[10.5px] font-black leading-4 text-center text-white ${index === 0 ? 'bg-primary-600' : 'bg-slate-400 dark:bg-slate-600'}`}>

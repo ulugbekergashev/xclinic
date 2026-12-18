@@ -44,6 +44,8 @@ model Doctor {
   serviceRates     DoctorServiceRate[]
   payrollLines     PayrollLine[]
   sharePayouts     DoctorSharePayout[]
+  /// Qo'shimcha bo'limlar (asosiysi — departmentId). Migratsiya 0055.
+  extraDepartments DoctorDepartment[]
 
   @@unique([clinicId, telegramChatId])
 }
@@ -255,6 +257,9 @@ model Visit {
   /// Qayta ko'rik sanasi 'YYYY-MM-DD' — shifokor belgilaydi; registratura
   /// shu kuni qo'ng'iroq qiladi, bemorga eslatma ketadi. Migratsiya 0042.
   followUpDate  String?
+  /// O'tgan sanaga kech kiritilgan qabul: HAQIQIY kiritilgan vaqt. NULL —
+  /// odatdagi qabul. Migratsiya 0056 (`lateEntry.ts`).
+  lateEnteredAt DateTime?
   /// Yakunlangan bayon qulflanadi — keyin jimgina qayta yozib bo'lmaydi
   lockedAt      DateTime?
   lockedByName  String?
@@ -525,6 +530,7 @@ model Clinic {
   staffAttendance         StaffAttendance[]
   staffSalaryPayments     StaffSalaryPayment[]
   doctorSharePayouts      DoctorSharePayout[]
+  doctorDepartments       DoctorDepartment[]
   documents               PatientDocument[]
   accessLogs              AccessLog[]
   administrations         MedicationAdministration[]
@@ -1048,6 +1054,7 @@ model Department {
   /// Migratsiya 0035: bo'lim endi hamma xodim rolida bor
   receptionists  Receptionist[]
   labTechnicians LabTechnician[]
+  extraDoctors   DoctorDepartment[]
   expenses       Expense[]
   doctorRates    DoctorServiceRate[]
   transferFrom   AdmissionTransfer[] @relation("TransferFromDept")
@@ -1954,6 +1961,22 @@ model StaffSalaryPayment {
 
 /// Shifokor ulushini oy ichida berish (migratsiya 0054). Oy yopilganda
 /// StaffSalaryPayment faqat qolganini to'laydi.
+/// Shifokorning QO'SHIMCHA bo'limlari (asosiysi Doctor.departmentId).
+/// Migratsiya 0055.
+model DoctorDepartment {
+  id           String @id @default(uuid())
+  clinicId     String
+  doctorId     String
+  departmentId String
+
+  clinic     Clinic     @relation(fields: [clinicId], references: [id])
+  doctor     Doctor     @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  department Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+
+  @@unique([doctorId, departmentId])
+  @@index([departmentId])
+}
+
 model DoctorSharePayout {
   id         String   @id @default(uuid())
   clinicId   String

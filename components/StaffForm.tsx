@@ -42,6 +42,8 @@ export interface StaffRow {
     salaryType?: string | null;
     fixedSalary?: number | null;
     workDays?: string | null;
+    /** Faqat shifokorda: qo'shimcha bo'limlar (migratsiya 0055). */
+    extraDepartmentIds?: string[];
 }
 
 export const DOCTOR_COLORS = [
@@ -102,6 +104,7 @@ const emptyForm = {
     username: '', password: '', departmentId: '', room: '',
     startHour: '', endHour: '', color: DOCTOR_COLORS[0].value,
     percentage: '', salaryType: 'none', fixedSalary: '', status: 'Active',
+    extraDepartmentIds: [] as string[],
 };
 
 interface Props {
@@ -159,7 +162,22 @@ export const StaffForm: React.FC<Props> = ({
         salaryType: row.salaryType || 'none',
         fixedSalary: row.fixedSalary != null ? String(row.fixedSalary) : '',
         status: row.status || 'Active',
+        extraDepartmentIds: row.extraDepartmentIds || [],
     } : { ...emptyForm });
+
+    /* QO'SHIMCHA BO'LIMLAR (2026-12-18, egasi: «stomatolog rentgen
+       diagnostika ham qiladi»). Faqat shifokorda, asosiy bo'lim tanlanganda
+       va klinikada boshqa bo'lim bo'lsa ko'rinadi. Shifokor shu bo'limlarning
+       qabulida ham tanlanadi; ulush qabul bo'limi bo'yicha hisoblanadi. */
+    const activeDeps = departments.filter(d => d.isActive);
+    const extraChoices = role === 'DOCTOR' && form.departmentId
+        ? activeDeps.filter(d => d.id !== form.departmentId) : [];
+    const toggleExtra = (id: string) => setForm(f => ({
+        ...f,
+        extraDepartmentIds: f.extraDepartmentIds.includes(id)
+            ? f.extraDepartmentIds.filter(x => x !== id)
+            : [...f.extraDepartmentIds, id],
+    }));
 
     const save = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -189,6 +207,10 @@ export const StaffForm: React.FC<Props> = ({
             if (form.password) data.password = form.password;
         }
         if (shows.color) data.color = form.color;
+        if (role === 'DOCTOR') {
+            data.extraDepartmentIds = form.departmentId
+                ? form.extraDepartmentIds.filter(id => id !== form.departmentId) : [];
+        }
         if (shows.share) {
             data.secondaryPhone = form.secondaryPhone.trim() || null;
             data.percentage = Number(form.percentage) || 0;
@@ -235,12 +257,32 @@ export const StaffForm: React.FC<Props> = ({
                         onChange={e => setForm(f => ({ ...f, departmentId: e.target.value }))}
                         options={[
                             { value: '', label: t('ui.tanlanmagan') },
-                            ...departments.filter(d => d.isActive).map(d => ({ value: d.id, label: d.name })),
+                            ...activeDeps.map(d => ({ value: d.id, label: d.name })),
                         ]} />
                     <Input label="Kabinet" value={form.room}
                         onChange={e => setForm(f => ({ ...f, room: e.target.value }))}
                         placeholder={t('staffform.masalan_204')} />
                 </div>
+
+                {extraChoices.length > 0 && (
+                    <div data-testid="extra-departments">
+                        <p className="text-sm font-medium text-ink mb-1">{t('staffform.extraDeps')}</p>
+                        <p className="text-xs text-muted mb-2">{t('staffform.extraDepsHint')}</p>
+                        <div role="group" aria-label={t('staffform.extraDeps')} className="flex flex-wrap gap-1.5">
+                            {extraChoices.map(d => {
+                                const on = form.extraDepartmentIds.includes(d.id);
+                                return (
+                                    <button key={d.id} type="button" aria-pressed={on} onClick={() => toggleExtra(d.id)}
+                                        className={`h-9 px-3 rounded-full border text-[13px] transition-colors ${on
+                                            ? 'border-primary-500/50 bg-primary-500/10 text-primary-700 dark:text-primary-300 font-semibold'
+                                            : 'border-line bg-surface text-muted font-medium hover:text-ink hover:bg-elevated'}`}>
+                                        {on ? '✓ ' : '+ '}{d.name}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </div>
+                )}
 
                 <div className="grid grid-cols-2 gap-3">
                     <Input label={t('staffform.ish_boshlanishi_soat')} type="number" min={0} max={23}

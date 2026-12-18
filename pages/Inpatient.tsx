@@ -183,6 +183,8 @@ export const Inpatient: React.FC<Props> = ({
     const canChargeBedDays = isOwner || userRole === 'RECEPTIONIST';
     /* Server bilan bir xil: koyka qo'shgan odam ortiqchasini o'chira oladi */
     const canDeleteBed = isOwner || userRole === 'RECEPTIONIST';
+    /* Palatani o'chirish — tahrirlash bilan bir xil ruxsat (server: ega yoki «Sozlamalar») */
+    const canDeleteWard = isOwner || permsFor(userRole, currentClinic).can('settings', 'clinic', 'edit');
 
     // Bitta bemorning kunlik dori varag'i
     const [mar, setMar] = useState<any>(null);
@@ -586,6 +588,24 @@ export const Inpatient: React.FC<Props> = ({
             await reload();
             setEditWard(null);
         } catch (e: any) { setError(e?.message || t('inp.notSaved')); }
+        finally { setSaving(false); }
+    };
+
+    /* PALATANI O'CHIRISH (2026-12-18, egasining 8-bandi). Bemor yotgan
+       palatani server 409 bilan rad etadi — xabar oynaning o'zida chiqadi.
+       Tarixi bor palata arxivga ketadi: foydalanuvchi uchun farqi yo'q. */
+    const removeWard = async () => {
+        if (!editWard) return;
+        if (!await confirmAction({
+            title: t('inp.deleteWardTitle'), body: fill(t('inp.deleteWardBody'), editWard.name),
+            confirmLabel: t('inp.deleteWard'), danger: true,
+        })) return;
+        setSaving(true); setError('');
+        try {
+            await api.wards.remove(editWard.id);
+            await reload();
+            setEditWard(null);
+        } catch (e: any) { setError(e?.data?.error || e?.message || t('inp.notSaved')); }
         finally { setSaving(false); }
     };
 
@@ -1341,7 +1361,17 @@ export const Inpatient: React.FC<Props> = ({
                                 );
                             })()}
                         </div>
+                        {/* Koyka ro'yxati bo'lmasa ham (hammasi band) xato shu yerda ko'rinsin */}
+                        {editWard && error && !(wards.find(w => w.id === editWard.id)?.beds || []).some(b => b.status === 'Free' || b.status === 'Blocked') && (
+                            <p role="alert" className="mx-5 mb-3 px-3 py-2 rounded-lg bg-red-50 dark:bg-red-900/20 text-sm text-red-700 dark:text-red-300">{error}</p>
+                        )}
                         <div className="p-5 border-t border-line flex justify-end gap-3">
+                            {editWard && canDeleteWard && (
+                                <button type="button" onClick={removeWard} disabled={saving} data-testid="ward-delete"
+                                    className="mr-auto inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50">
+                                    <Trash2 className="w-4 h-4" aria-hidden="true" /> {t('inp.deleteWard')}
+                                </button>
+                            )}
                             <button onClick={() => { setShowWard(false); setEditWard(null); }} className="px-4 py-2 text-sm font-medium text-muted hover:bg-elevated rounded-lg">{t('common.cancel2')}</button>
                             <button onClick={editWard ? saveWardEdit : createWard} disabled={saving} className="px-4 py-2 bg-primary-600 text-white rounded-lg text-sm font-medium hover:bg-primary-700 disabled:opacity-50">
                                 {saving ? '...' : (editWard ? t('inp.saveWard') : t('ui.yaratish'))}

@@ -31,7 +31,7 @@ const TEST_JWT_SECRET = 'xclinic-api-test-secret-2026';
 /* 'recovery' — ENG OXIRIDA: u admin parolini almashtiradi va qaytaradi, bu esa
    (pv muhri) shu yerda bir marta olingan umumiy tokenni bekor qiladi. Undan
    keyingi to'plamlar 401 SESSION_REVOKED bilan yiqilardi (2026-11-28). */
-const SUITES = ['permissions', 'consistency', 'icd10', 'attendance', 'patientstats', 'servicestats', 'treatment', 'followup', 'docsend', 'printlayout', 'labverify', 'roomqueue', 'ownerbot', 'aiactions', 'expenseapproval', 'complaints', 'booking', 'license', 'templates', 'scheduling', 'staff', 'hr', 'expiry', 'validation', 'visitclose', 'inpatient', 'todayzones', 'payments', 'paycorrect', 'moneybugs', 'stock', 'patients', 'anamnesis', 'vrach', 'events', 'money', 'security', 'integrity', 'network', 'recovery'];
+const SUITES = ['permissions', 'consistency', 'icd10', 'attendance', 'patientstats', 'servicestats', 'treatment', 'followup', 'docsend', 'printlayout', 'labverify', 'roomqueue', 'ownerbot', 'aiactions', 'expenseapproval', 'complaints', 'booking', 'license', 'templates', 'scheduling', 'staff', 'hr', 'expiry', 'validation', 'visitclose', 'lateentry', 'inpatient', 'todayzones', 'payments', 'paycorrect', 'moneybugs', 'stock', 'patients', 'anamnesis', 'vrach', 'events', 'money', 'security', 'integrity', 'network', 'recovery'];
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

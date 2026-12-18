@@ -441,7 +441,7 @@ export function registerReportRoutes(app: express.Express, deps: Deps) {
                 where: { clinicId },
                 select: { id: true, name: true, type: true, color: true, isActive: true },
             }),
-            prisma.bed.count({ where: { ward: { clinicId } } }),
+            prisma.bed.count({ where: { ward: { clinicId, isActive: true } } }),
             prisma.admission.findMany({
                 where: {
                     clinicId,

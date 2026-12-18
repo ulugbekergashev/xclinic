@@ -187,7 +187,78 @@ async function main() {
         ok('begona shifokor 404', alienHist.status === 404, `status: ${alienHist.status}`);
     }
 
+    await extraDepartments(token);
     finish();
+}
+
+/* SHIFOKOR BIR NECHTA BO'LIMDA (2026-12-18, egasining ro'yxati 7-band:
+   «stomatolog rentgen diagnostika ham qiladi»). Asosiy bo'lim —
+   departmentId, qo'shimchalari — DoctorDepartment jadvali (0055). */
+async function extraDepartments(token: string) {
+    console.log("\n═══ 6. SHIFOKOR BIR NECHTA BO'LIMDA ═════════════");
+    const t6 = tag();
+    const mkDep = async (n: string) => (await call('POST', '/departments',
+        { name: `${n} ${t6}`, code: `${n.slice(0, 2).toUpperCase()}${t6}`, type: n === 'Rentgen' ? 'DIAGNOSTIC' : 'CLINICAL' }, token)).data;
+    const depA = await mkDep('Stomatologiya');
+    const depB = await mkDep('Rentgen');
+    const depC = await mkDep('Kardio');
+    ok("uch bo'lim yaratildi", !!depA?.id && !!depB?.id && !!depC?.id);
+    if (!depA?.id || !depB?.id || !depC?.id) return;
+
+    const doc = await call('POST', '/doctors', {
+        firstName: 'Ikki', lastName: `Bolimli${t6}`, specialty: 'Stomatolog', phone: '+998901112299', status: 'Active',
+        username: `docxtra${t6}`, password: 'testpass123',
+        departmentId: depA.id, extraDepartmentIds: [depB.id, depA.id, depB.id],
+    }, token);
+    ok('shifokor yaratildi', doc.status === 200, `status ${doc.status}: ${JSON.stringify(doc.data).slice(0, 140)}`);
+    ok("qo'shimcha bo'lim saqlandi (asosiysi va takror tashlandi)",
+        JSON.stringify(doc.data?.extraDepartmentIds) === JSON.stringify([depB.id]), JSON.stringify(doc.data?.extraDepartmentIds));
+    ok('javobda parol xeshi yo\'q', doc.data && !('password' in doc.data));
+    if (!doc.data?.id) return;
+    const id = doc.data.id;
+
+    const list = (await call('GET', '/doctors', undefined, token)).data || [];
+    const inList = list.find((d: any) => d.id === id);
+    ok("GET /doctors qo'shimcha bo'limni beradi", JSON.stringify(inList?.extraDepartmentIds) === JSON.stringify([depB.id]),
+        JSON.stringify(inList?.extraDepartmentIds));
+    const staff = (await call('GET', '/staff', undefined, token)).data || [];
+    const inStaff = staff.find((d: any) => d.id === id);
+    ok("GET /staff ham beradi (ichki jadval chiqmaydi)",
+        JSON.stringify(inStaff?.extraDepartmentIds) === JSON.stringify([depB.id]) && !('extraDepartments' in (inStaff || {})),
+        JSON.stringify(inStaff).slice(0, 160));
+
+    const alien = await call('PUT', `/doctors/${id}`, { extraDepartmentIds: ['yoq-bolim-id'], room: '999' }, token);
+    ok("mavjud bo'lmagan qo'shimcha bo'lim rad etildi (400)", alien.status === 400, `status ${alien.status}`);
+    const afterAlien = ((await call('GET', '/doctors', undefined, token)).data || []).find((d: any) => d.id === id);
+    ok("rad etilgan tahrir yarim saqlanmadi", afterAlien?.room !== '999', String(afterAlien?.room));
+    const halfName = `Yarim${t6}`;
+    const half = await call('POST', '/doctors', { firstName: 'Yarim', lastName: halfName, specialty: 'x', phone: '+998901112298', status: 'Active',
+        departmentId: depA.id, extraDepartmentIds: ['yoq-bolim-id'] }, token);
+    const halfList = (await call('GET', '/doctors', undefined, token)).data || [];
+    ok("xato qo'shimcha bo'lim bilan shifokor YARATILMADI", half.status === 400 && !halfList.some((d: any) => d.lastName === halfName),
+        `status ${half.status}`);
+
+    /* Shifokorga xizmatlar ro'yxati: asosiy + qo'shimcha bo'lim, begona bo'lim yo'q */
+    const svcB = (await call('POST', '/services', { name: `Panoramik snimok ${t6}`, price: 80000, duration: 10, departmentId: depB.id }, token)).data;
+    const svcC = (await call('POST', '/services', { name: `EKG ${t6}`, price: 60000, duration: 10, departmentId: depC.id }, token)).data;
+    const svcs = (await call('GET', `/services?doctorId=${id}`, undefined, token)).data || [];
+    ok("shifokor qo'shimcha bo'lim xizmatini ko'radi", svcs.some((s: any) => s.id === svcB?.id), `${svcs.length} ta`);
+    ok("begona bo'lim xizmati ko'rinmaydi", !svcs.some((s: any) => s.id === svcC?.id));
+
+    /* Qo'shimcha bo'limdagi qabul — bo'lim tekshiruvsiz ochiladi */
+    const pt = (await call('POST', '/patients', { firstName: 'Rentgen', lastName: `Bemor${t6}`, gender: 'Male', phone: `+99893${t6.slice(-7)}`, force: true }, token)).data;
+    const visit = await call('POST', '/visits', { patientId: pt?.id, departmentId: depB.id, doctorId: id }, token);
+    ok("qo'shimcha bo'limga qabul ochildi", visit.status === 200 && visit.data?.departmentId === depB.id,
+        `status ${visit.status}: ${JSON.stringify(visit.data).slice(0, 120)}`);
+
+    const moved = await call('PUT', `/doctors/${id}`, { departmentId: depB.id }, token);
+    ok("asosiy bo'lim qo'shimchaga o'tsa — qo'shimchadan chiqadi",
+        moved.status === 200 && moved.data?.departmentId === depB.id && (moved.data?.extraDepartmentIds || []).length === 0,
+        JSON.stringify(moved.data?.extraDepartmentIds));
+    const cleared = await call('PUT', `/doctors/${id}`, { departmentId: depA.id, extraDepartmentIds: [depB.id, depC.id] }, token);
+    ok("ikki qo'shimcha bo'lim", (cleared.data?.extraDepartmentIds || []).length === 2, JSON.stringify(cleared.data?.extraDepartmentIds));
+    const none = await call('PUT', `/doctors/${id}`, { extraDepartmentIds: [] }, token);
+    ok("bo'sh ro'yxat — qo'shimchalar tozalandi", none.status === 200 && (none.data?.extraDepartmentIds || []).length === 0);
 }
 
 function finish() {

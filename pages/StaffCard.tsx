@@ -306,7 +306,9 @@ export const StaffCard: React.FC<Props> = ({
         );
     }
 
-    const depName = departments.find(d => d.id === row.departmentId)?.name;
+    /* Asosiy bo'lim + qo'shimchalari (0055): «Stomatologiya, Rentgen» */
+    const depName = [row.departmentId, ...(row.extraDepartmentIds || [])]
+        .map(id => departments.find(d => d.id === id)?.name).filter(Boolean).join(', ');
     const isDoctor = staffRole === 'DOCTOR';
     const paid = !!month?.payment;
 

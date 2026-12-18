@@ -4195,21 +4195,25 @@ export const api = {
                tugmasi namoyishning asosiy oqimi — bosilganda navbatda
                yangi qator paydo bo'lishi kerak, xato emas. */
             if (isDemoMode()) {
+                /* O'tgan sana (9-band) — server bilan bir xil: navbatsiz, yopiq,
+                   lateEnteredAt bilan */
+                const late = !!data.date && data.date < todayISO();
                 const visit: Visit = {
                     id: `demo-visit-${Date.now()}`,
                     patientId: data.patientId || '',
                     appointmentId: data.appointmentId,
                     date: data.date || todayISO(),
-                    checkInTime: new Date().toISOString(),
+                    checkInTime: late ? `${data.date}T07:00:00.000Z` : new Date().toISOString(),
+                    ...(late ? { lateEnteredAt: new Date().toISOString() } : {}),
                     /* Shifokor o'ziga ochsa — darhol «Qabulda» (server bilan bir xil) */
-                    status: data.status === 'In Progress' ? 'In Progress' : 'Waiting',
+                    status: late ? 'Completed' : data.status === 'In Progress' ? 'In Progress' : 'Waiting',
                     ...(data.status === 'In Progress' ? { startedAt: new Date().toISOString() } : {}),
                     complaints: data.complaints,
                     clinicId: 'demo-clinic-1',
                     departmentId: data.departmentId || 'demo-ter',
                     doctorId: data.doctorId,
                     doctorName: data.doctorName,
-                    queueNumber: DEMO_VISITS.filter(v => v.date === todayISO()).length + 1,
+                    queueNumber: late ? undefined : DEMO_VISITS.filter(v => v.date === todayISO()).length + 1,
                     calledAt: null,
                     patient: DEMO_PATIENTS.find(p => p.id === data.patientId),
                     ...demoReferral(data),
@@ -6052,6 +6056,23 @@ export const api = {
                 return demoRead<Ward>(w as Ward);
             }
             return fetchJson<Ward>(`/wards/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+        },
+        /** Palatani o'chirish: tarixi bo'lsa — arxivga (`archived: true`), bo'lmasa — butunlay */
+        remove: (id: string) => {
+            if (isDemoMode()) {
+                const beds = DEMO_BEDS.filter(b => b.wardId === id);
+                if (beds.some(b => b.status === 'Occupied')) {
+                    const err: any = new Error("Palatada bemor yotibdi — avval chiqaring yoki boshqa palataga ko'chiring");
+                    err.status = 409; err.data = { error: err.message, code: 'WARD_OCCUPIED' };
+                    return Promise.reject(err);
+                }
+                const i = DEMO_WARDS.findIndex(x => x.id === id);
+                if (i >= 0) DEMO_WARDS.splice(i, 1);
+                for (let k = DEMO_BEDS.length - 1; k >= 0; k--) if (DEMO_BEDS[k].wardId === id) DEMO_BEDS.splice(k, 1);
+                saveDemoData();
+                return demoDone({ success: true, archived: false });
+            }
+            return fetchJson<{ success: true; archived: boolean }>(`/wards/${id}`, { method: 'DELETE' });
         },
     },
     admissions: {

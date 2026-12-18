@@ -1,8 +1,7 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { formatUzPhone } from '../shared/validation';
-import { formatFullName, formatNumber, formatDateLong } from '../utils/format';
+import { formatFullName, formatNumber, formatDateLong, formatDateMedium, formatDateShort } from '../utils/format';
 import { todayISO } from '../utils/dateUtils';
-import { esc } from '../utils/printDocument';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
     UserPlus, Search, ArrowRight, Printer, Plus,
@@ -11,7 +10,8 @@ import {
 } from 'lucide-react';
 import { useMedia, PHONE_MEDIA } from '../hooks/useMedia';
 import { Patient, Doctor, Department, Service, Visit, Clinic, UserRole, Appointment, Admission, LabTest, MODALITY_LABELS, TodayZones as Zones } from '../types';
-import { visitWork, modalityOfName } from '../utils/visitWork';
+import { modalityOfName } from '../utils/visitWork';
+import { useTicketPrinter } from '../hooks/useTicketPrinter';
 import { api } from '../services/api';
 import { markAppointmentArrived } from '../utils/arrival';
 import { maskPhone, permsFor } from '../utils/accessControl';
@@ -29,6 +29,7 @@ import { TodayZones } from '../components/TodayZones';
 import { FollowUpList } from '../components/FollowUpList';
 import { ComplaintList } from '../components/ComplaintList';
 import { ReferrerField, referrerFields, rememberReferrer } from '../components/visit/ReferrerField';
+import { pickableDoctors } from '../components/DoctorPicker';
 
 /* Modul darajasida — har renderda qayta obuna bo'lmasin */
 const LIVE_EVENTS: LiveEventType[] = ['visit.created', 'visit.status', 'charge.paid'];
@@ -163,6 +164,11 @@ export const Reception: React.FC<Props> = ({
     const [labTests, setLabTests] = useState<LabTest[]>([]);
     const [labPick, setLabPick] = useState<string[]>([]);
     const [studyPick, setStudyPick] = useState<number[]>([]);
+    /* O'TGAN SANA (2026-12-18, egasining ro'yxati 9-band). '' — bugun.
+       Faqat registratura va rahbarda (shifokorda canRegister yo'q). */
+    const [visitDate, setVisitDate] = useState('');
+    const [pickDate, setPickDate] = useState(false);
+    const isPastVisit = !!visitDate && visitDate < today();
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
 
@@ -179,6 +185,8 @@ export const Reception: React.FC<Props> = ({
 
     const [todayVisits, setTodayVisits] = useState<Visit[]>([]);
     const [lastTicket, setLastTicket] = useState<Visit | null>(null);
+    /* Talon — utils/visitTicket.ts (Kalendar va bemor kartasi bilan bitta) */
+    const { print: printTicket, autoPrint: autoPrintTicket } = useTicketPrinter({ doctors, departments });
 
     /* «Natija tayyor, lekin ko'rilmagan» — ALOHIDA so'rov.
        Sabab: bu ekran BUGUNGI sanani so'raydi, tahlil esa ertaga tayyor
@@ -386,8 +394,7 @@ export const Reception: React.FC<Props> = ({
        to'ldirilmagan yozuvlar bor va ular ro'yxatdan butunlay tushib
        ketmasligi kerak. */
     const deptDoctors = useMemo(
-        () => !departmentId ? [] : doctors.filter(d =>
-            d.status === 'Active' && (d.departmentId === departmentId || !d.departmentId)),
+        () => !departmentId ? [] : pickableDoctors(doctors, departmentId),
         [doctors, departmentId],
     );
 
@@ -494,7 +501,25 @@ export const Reception: React.FC<Props> = ({
         setPatient(null); setSearch(''); setDepartmentId(''); setDoctorId('');
         setServiceId(''); setComplaints(''); setReferrer(''); setError(''); setMoreFields(false);
         setLabPick([]); setStudyPick([]);
+        setVisitDate(''); setPickDate(false);
     };
+
+    /* O'tgan sanali qabul: navbat, talon va tablo yo'q. Karta shu qabul bilan
+       ochiladi — registrator xizmat qo'shadi va pulni oladi, chek o'sha
+       kunga yoziladi (server, `lateEntry.ts`). */
+    const finishLateVisit = (visit: Visit) => {
+        addToast('success', fill(t('late.opened'), formatDateMedium(visit.date, language === 'ru' ? 'ru' : 'uz')));
+        const pid = patient?.id;
+        reset();
+        setShowIntake(false);
+        if (pid) navigate(`/patients/${pid}?visit=${visit.id}`);
+    };
+    /* Registrator 31 kungacha (rahbar — cheksiz); server ham shuni tekshiradi */
+    const minLateDate = (() => {
+        const d = new Date(`${today()}T00:00:00Z`);
+        d.setUTCDate(d.getUTCDate() - 31);
+        return d.toISOString().slice(0, 10);
+    })();
 
     /* ─── «YANGI QABUL» OYNASI ────────────────────────────────────────────
        Qabul ochish sahifaning doimiy qismi edi; endi u oyna. Tugma, F2 va
@@ -655,6 +680,7 @@ export const Reception: React.FC<Props> = ({
                 || patients.find(p => p.id === appt.patientId)
                 || { lastName: appt.patientName || '', firstName: '' };
             setLastTicket({ ...r.visit, patient: who });
+            void autoPrintTicket({ ...r.visit, patient: who } as Visit);
             addToast('success', fill(t('today.x_navbat_x'), appt.patientName, r.visit.queueNumber ?? '—'));
             loadToday();
             loadTodayAppts();
@@ -704,6 +730,7 @@ export const Reception: React.FC<Props> = ({
         /* Talon uchun qabul yo'llanmalari bilan qayta o'qiladi — marshrut shundan. */
         const full = hasExtras ? await api.visits.getById(visit.id).catch(() => visit) : visit;
         setLastTicket({ ...full, patient: patient! });
+        void autoPrintTicket({ ...full, patient: patient! });
         addToast('success', fill(t(toastKey), visit.queueNumber ?? '—'));
         if (failed.length) addToast('error', fill(t('route.partFailed'), failed.join('; ')));
         reset();
@@ -753,8 +780,8 @@ export const Reception: React.FC<Props> = ({
                 doctorId: doctorId || undefined,
                 doctorName: doc ? `${formatFullName(doc)}` : undefined,
                 complaints: complaints || undefined,
-                date: today(),
-                status: 'Waiting',
+                date: visitDate || today(),
+                status: isPastVisit ? 'Completed' : 'Waiting',
                 ...referrerFields(referrer),
             });
             rememberReferrer(referrer);
@@ -765,6 +792,7 @@ export const Reception: React.FC<Props> = ({
                 catch (e) { console.error('Xizmat qo\'shilmadi', e); }
             }
 
+            if (isPastVisit) { finishLateVisit(visit); return; }
             await finishVisit(visit, doc ? formatFullName(doc) : '', 'today.qabul_ochildi_navbat_x');
         } catch (e: any) {
             /* 409 — bugun shu bo'limda qabul allaqachon ochilgan. Bu XATO
@@ -804,8 +832,8 @@ export const Reception: React.FC<Props> = ({
                 doctorId: doctorId || undefined,
                 doctorName: doc ? `${formatFullName(doc)}` : undefined,
                 complaints: complaints || undefined,
-                date: today(),
-                status: 'Waiting',
+                date: visitDate || today(),
+                status: isPastVisit ? 'Completed' : 'Waiting',
                 force: true,
                 ...referrerFields(referrer),
             });
@@ -813,61 +841,13 @@ export const Reception: React.FC<Props> = ({
                 try { await api.visits.addProcedure(visit.id, { serviceId: Number(serviceId) }); }
                 catch (err) { console.error("Xizmat qo'shilmadi", err); }
             }
+            if (isPastVisit) { finishLateVisit(visit); return; }
             await finishVisit(visit, doc ? formatFullName(doc) : '', 'today.ikkinchi_qabul_ochildi_navbat');
         } catch (e: any) {
             setError(e.message || t('today.qabul_ochilmadi'));
         } finally { setSaving(false); }
     };
 
-    const printTicket = (v: Visit) => {
-        const dept = departments.find(d => d.id === v.departmentId);
-        // Kabinet raqami — bemor qaysi xonaga borishini bilishi kerak
-        const room = doctors.find(d => d.id === v.doctorId)?.room || '';
-        /* TALONDA TAYINLOVLAR — TARTIB EMAS.
-
-           Bu yerda ilgari bekatlar `1. 2. 3.` deb RAQAMLANARDI, ya'ni bemor
-           qo'liga kod o'ylab topgan ketma-ketlik chiqardi: laboratoriya →
-           diagnostika → shifokor. Haqiqatda tartib klinikadan klinikaga ham,
-           bemordan bemorga ham farq qiladi — shifokor avval ko'rib, keyin
-           tahlilga yuborishi ham mumkin.
-
-           Talon endi faqat NIMA tayinlanganini aytadi. Qayerdan boshlashni
-           registrator bemorga o'zi aytadi: u klinikaning tartibini biladi,
-           kod bilmaydi. */
-        const stops = visitWork(v);
-        const placeOf = (st: ReturnType<typeof visitWork>[number]) => (
-            st.kind === 'lab' ? t('nav.lab')
-                : st.kind === 'study' ? (st.modality ? MODALITY_LABELS[st.modality] : t('nav.diagnostics'))
-                    : `${v.doctorName || dept?.name || ''}${room ? ` · ${fill(t('reception.ticketRoom'), room)}` : ''}`
-        );
-        const routeHtml = stops.length > 1
-            ? `<div class="s"></div><div class="c">${esc(t('ticket.assigned'))}</div>` + stops.map((st) =>
-                `<div class="r"><b>${esc(placeOf(st))}</b>${st.services.length ? `<br>${esc(st.services.join(', '))}` : ''}</div>`).join('')
-            : '';
-        const w = window.open('', '_blank', 'width=380,height=520');
-        if (!w) { addToast('error', t('print.popupBlocked')); return; }
-        /* Ism, bo'lim, shifokor — foydalanuvchi kiritgan matn. Hammasi `esc()`
-           dan o'tadi, aks holda bemor ismidagi `<script>` talonda ishga tushadi. */
-        w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(t('reception.ticket'))}</title>
-<style>@page{size:80mm auto;margin:4mm}body{font-family:'Segoe UI',Arial,sans-serif;text-align:center;margin:0;padding:8px}
-.n{font-size:64px;font-weight:800;line-height:1;margin:10px 0}
-.c{font-size:15px;font-weight:700}.d{font-size:13px;margin:3px 0}.s{border-top:1px dashed #000;margin:10px 0}
-.r{font-size:13px;margin:6px 0;text-align:left}
-</style></head><body>
-<div class="c">${esc(currentClinic?.name || t('ui.klinika'))}</div>
-<div class="s"></div>
-<div class="d">${esc(dept?.name || '')}</div>
-<div class="n">${esc(v.queueNumber ?? '—')}</div>
-<div class="d"><b>${esc(v.patient?.lastName || '')} ${esc(v.patient?.firstName || '')}</b></div>
-${v.doctorName ? `<div class="d">${esc(v.doctorName)}</div>` : ''}
-${room ? `<div class="d"><b>${esc(fill(t('reception.ticketRoom'), room))}</b></div>` : ''}
-${routeHtml}
-<div class="s"></div>
-<div class="d">${esc(new Date().toLocaleString('uz-UZ'))}</div>
-<script>window.onload=()=>window.print()</script>
-</body></html>`);
-        w.document.close();
-    };
 
     const inputCls = 'w-full px-3 py-2 border border-line rounded-lg bg-surface text-ink text-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500';
     const stepDone = 'bg-emerald-500 text-white';
@@ -1164,6 +1144,7 @@ ${routeHtml}
                 onArrived={canRegister ? markArrived : undefined}
                 onNoShow={canRegister ? markNoShow : undefined}
                 onCall={canRegister ? callVisit : undefined}
+                onPrintTicket={canRegister ? printTicket : undefined}
                 onEnter={canRegister ? enterVisit : undefined}
                 onUndoEnter={canRegister ? undoEnter : undefined}
                 onSeeAll={canRegister ? () => navigate('/calendar') : undefined}
@@ -1454,7 +1435,7 @@ ${routeHtml}
 
                     {/* 3. Tahlil va tekshiruvlar — ixtiyoriy. Tanlangani marshrutga
                         bekat bo'lib tushadi; shifokorsiz ham yozsa bo'ladi. */}
-                    {(labTests.length > 0 || diagServices.length > 0) && (
+                    {!isPastVisit && (labTests.length > 0 || diagServices.length > 0) && (
                         <div className={`bg-surface rounded-xl border border-line p-4 ${!patient ? 'opacity-50 pointer-events-none' : ''}`}>
                             <h3 className="text-sm font-semibold text-ink">{t('route.extrasTitle')}</h3>
                             <p className="mt-0.5 mb-3 text-xs text-muted">{t('route.extrasHint')}</p>
@@ -1516,13 +1497,44 @@ ${routeHtml}
                         {/* NIMA YETISHMAYOTGANI aytiladi. Ilgari tugma jimgina
                             o'chiq turardi va registrator uchun u shunchaki
                             «ishlamayapti» bo'lib ko'rinardi (audit XC-09). */}
+                        {/* O'TGAN SANA — kichik havola; bosilsa sana maydoni chiqadi */}
+                        <div className="min-w-0">
+                            {!pickDate ? (
+                                <button type="button" data-testid="visit-date-toggle" onClick={() => setPickDate(true)}
+                                    className="text-xs font-semibold text-primary-700 dark:text-primary-300 hover:underline">
+                                    {t('late.pick')}
+                                </button>
+                            ) : (
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <label htmlFor="rc-visit-date" className="text-xs font-medium text-muted">{t('late.date')}</label>
+                                    <input id="rc-visit-date" type="date" data-testid="visit-date"
+                                        value={visitDate || today()} max={today()} min={isOwner ? undefined : minLateDate}
+                                        onChange={e => {
+                                            const v = e.target.value;
+                                            setVisitDate(!v || v >= today() ? '' : v);
+                                            setLabPick([]); setStudyPick([]);
+                                        }}
+                                        className="h-9 px-2 border border-line rounded-lg bg-surface text-ink text-sm focus:ring-2 focus:ring-primary-500" />
+                                    <button type="button" onClick={() => { setVisitDate(''); setPickDate(false); }}
+                                        className="text-xs font-semibold text-muted hover:text-ink hover:underline">
+                                        {t('late.today')}
+                                    </button>
+                                </div>
+                            )}
+                            {isPastVisit && (
+                                <p data-testid="visit-date-note" className="mt-1 text-xs text-amber-700 dark:text-amber-400 max-w-[22rem]">
+                                    {t('late.note')}
+                                </p>
+                            )}
+                        </div>
                         <div className="ml-auto flex items-center gap-3">
                             {blockingReason && (
                                 <p className="text-xs text-amber-600 dark:text-amber-400 max-w-[16rem] text-right">{blockingReason}</p>
                             )}
                             <button aria-label={!departmentId && hasExtras ? t('route.sendOnly') : t('today.qabulni_ochish')} onClick={openVisit} disabled={!!blockingReason || saving}
                                 className="flex items-center gap-2 px-6 py-3 bg-primary-600 text-white rounded-lg font-medium hover:bg-primary-700 disabled:opacity-50 disabled:cursor-not-allowed">
-                                {saving ? t('today.opening') : !departmentId && hasExtras ? t('route.sendOnly') : t('today.qabulni_ochish')} <ArrowRight className="w-4 h-4" />
+                                {saving ? t('today.opening') : !departmentId && hasExtras ? t('route.sendOnly')
+                                    : isPastVisit ? `${t('today.qabulni_ochish')} — ${formatDateShort(visitDate, language === 'ru' ? 'ru' : 'uz')}` : t('today.qabulni_ochish')} <ArrowRight className="w-4 h-4" />
                             </button>
                         </div>
                     </div>

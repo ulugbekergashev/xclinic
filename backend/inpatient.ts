@@ -742,6 +742,7 @@ export function registerInpatientRoutes(app: express.Express, deps: Deps) {
             if (!bed || bed.ward?.clinicId !== clinicId) return res.status(404).json({ error: 'Koyka topilmadi' });
             if (String(toBedId) === adm.bedId) return res.status(409).json({ error: 'Bemor allaqachon shu koykada' });
             if (bed.status === 'Occupied') return res.status(409).json({ error: 'Koyka band' });
+            if (!bed.ward?.isActive) return res.status(409).json({ error: "Bu palata o'chirilgan" });
         }
         if (toDepartmentId) {
             const dep = await prisma.department.findUnique({ where: { id: String(toDepartmentId) } });

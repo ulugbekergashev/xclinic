@@ -13,6 +13,7 @@
 import { actsAs, discountWithinLimit, discountDenied } from './permissions';
 import type express from 'express';
 import { tashkentDateStr } from './tashkentTime';
+import { lateEntryPayDate } from './lateEntry';
 import { emitEvent } from './events';
 import { som, splitProportionally } from './money';
 import { PAYMENT_BASES, MAX_LABEL } from '../shared/paymentTypes';
@@ -465,6 +466,30 @@ export async function applyChargePayment(tx: any, clinicId: string, input: Charg
         .filter((c: any) => plan.has(c.id))
         .map((c: any) => c.name).join(', ').slice(0, 200);
 
+    /* KECH KIRITILGAN QABUL (9-band, `lateEntry.ts`): o'tgan kungi bemor
+       bugun kiritilib, puli ham bugun olinsa — chek O'SHA kunga yoziladi.
+       Qatorlar bitta qabulniki bo'lmasa yoki qabul odatdagi bo'lsa — bugun. */
+    const paidRows = charges.filter((c: any) => plan.has(c.id));
+    const paidVisitIds = [...new Set(paidRows.map((c: any) => c.visitId).filter(Boolean))];
+    let receiptDate = paidVisitIds.length === 1 && paidRows.every((c: any) => c.visitId)
+        ? lateEntryPayDate(await tx.visit.findMany({
+            where: { id: paidVisitIds[0] as string, clinicId },
+            select: { date: true, lateEnteredAt: true },
+        }), nowDate())
+        : nowDate();
+    /* Qabul kunidan bugungacha birorta kassa kuni YOPILGAN bo'lsa — chek
+       bugunga. Kutilayotgan naqd oxirgi yopilgan kundan KEYINgi cheklarni
+       sanaydi (`computeExpectedCash`): undan oldingi sanaga yozilgan pul
+       hech qaysi smenaning hisobiga tushmay, bugungi kassada «ortiqcha»
+       bo'lib chiqardi. */
+    if (receiptDate !== nowDate()) {
+        const closedSince = await tx.cashRegisterDay.findFirst({
+            where: { clinicId, date: { gte: receiptDate, lt: nowDate() }, isClosed: true },
+            select: { id: true },
+        });
+        if (closedSince) receiptDate = nowDate();
+    }
+
     /* SHIFOKOR — SO'ROVDA BO'LMASA QATORLARDAN (2026-11-22 audit). Kassa
        oynasi shifokorni yubormaydi, va chek «Belgilanmagan» bo'lib yozilardi:
        oylik kassa daftaridagi shifokor ustunlari va Excel bo'sh chiqardi.
@@ -489,7 +514,7 @@ export async function applyChargePayment(tx: any, clinicId: string, input: Charg
                 patientId: first.patientId || null,
                 patientName: first.patientName,
                 visitId: first.visitId || null,
-                date: nowDate(),
+                date: receiptDate,
                 amount: ms.amount,
                 type: ms.method,
                 methodLabel: ms.method === 'Balance' ? null : ms.label,
@@ -581,6 +606,8 @@ export async function applyChargePayment(tx: any, clinicId: string, input: Charg
             methods: methodSplit.map((m) => `${m.method} ${Math.round(m.amount)}`).join(' + '),
             chargeIds: updated.map((c: any) => c.id).join(','),
             rows: updated.length,
+            /* Chek sanasi — kech kiritilgan qabulda o'tgan kun */
+            date: receiptDate,
         },
     };
 }
@@ -976,7 +1003,7 @@ export function registerBillingRoutes(app: express.Express, deps: Deps) {
            HAQIQATAN bo'lgan to'lov uchun yoziladi. */
         const a = outcome.audit;
         await writeAudit({
-            clinicId, date: nowDate(), action: 'Payment', entityType: 'VisitCharge',
+            clinicId, date: a.date || nowDate(), action: 'Payment', entityType: 'VisitCharge',
             entityId: a.chargeIds,
             summary: `${a.patientName}: ${Math.round(a.received)} (${a.methods}), ${a.rows} qator`,
             byName: receivedByName || null,

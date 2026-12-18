@@ -18,7 +18,7 @@ import { printReferral, printPrescription } from '../utils/printForms';
 import { SendDocButton } from './SendDocButton';
 import { formatDate, formatNumber, formatTime } from '../utils/format';
 import { confirmAction } from '../services/confirm';
-import { calcAge, todayISO } from '../utils/dateUtils';
+import { calcAge, todayISO, dayKey } from '../utils/dateUtils';
 import {
     recentDiagnoses, recentPrescriptions, rememberDiagnosis, rememberPrescriptions,
 } from '../utils/recentPicks';
@@ -652,7 +652,11 @@ export const VisitPanel: React.FC<Props> = ({
        (`backend/permissions.ts`). Hamshira va laborantga varaq yopiq qabul
        kabi ko'rinadi — tugmalar bosilsa server baribir 403 qaytarardi. */
     const canAct = userRole === UserRole.CLINIC_ADMIN || userRole === UserRole.DOCTOR || userRole === UserRole.RECEPTIONIST;
-    const isDone = isClosed || !canAct;
+    /* KECH KIRITILGAN QABUL (9-band): o'tgan sanaga «Yakunlangan» bo'lib
+       ochiladi, lekin KIRITILGAN KUNI xizmat qo'shish ochiq — registrator
+       qog'ozdagini to'liq kiritadi, pul esa o'sha kunga yoziladi. */
+    const lateToday = !!visit.lateEnteredAt && visit.status === 'Completed' && dayKey(visit.lateEnteredAt) === todayISO();
+    const isDone = (isClosed && !lateToday) || !canAct;
     const isToday = visit.date === todayISO();
     const deptServices = services.filter(s => !s.departmentId || s.departmentId === visit.departmentId);
     const canCancelVisit = userRole === UserRole.CLINIC_ADMIN || userRole === UserRole.RECEPTIONIST;
@@ -671,7 +675,8 @@ export const VisitPanel: React.FC<Props> = ({
     const orderCount = procedures.length + labOrders.length + studies.length + prescriptions.length + referredOut.length;
 
     const title = isToday ? t('visit.panelTitle') : fill(t('visit.panelTitlePast'), formatDate(visit.date));
-    const titleNote = [visit.doctorName || dept?.name || t('visit.noDept'), room ? fill(t('visit.room'), room) : ''].filter(Boolean).join(', ');
+    const titleNote = [visit.doctorName || dept?.name || t('visit.noDept'), room ? fill(t('visit.room'), room) : '',
+        visit.lateEnteredAt ? fill(t('late.badge'), formatDate(visit.lateEnteredAt)) : ''].filter(Boolean).join(', ');
 
     const { save } = autosave;
     const saveLabel = isDone ? ''

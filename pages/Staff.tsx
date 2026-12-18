@@ -363,6 +363,9 @@ export const Staff: React.FC<Props> = ({
                                                     </td>
                                                     <td className="py-3.5 px-4 text-muted">
                                                         {depName(row.departmentId) || <span className="text-faint">—</span>}
+                                                        {(row.extraDepartmentIds || []).map(depName).filter(Boolean).map(n => (
+                                                            <span key={n} className="text-faint">, {n}</span>
+                                                        ))}
                                                     </td>
                                                     <td className="py-3.5 px-4">
                                                         {row.role === 'DOCTOR'

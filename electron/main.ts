@@ -743,6 +743,42 @@ app.whenReady().then(async () => {
         return clipboard.readText() === text;
     });
 
+    /* NAVBAT TALONI — oynasiz bosish (2026-12-17, egasi: «avtomatik chiqsin»).
+       Talon HTML i yashirin oynaga yuklanadi va to'g'ridan-to'g'ri printerga
+       ketadi. Oynada JavaScript O'CHIQ: HTML ilovaning o'zidan keladi, lekin
+       ichida bemor ismi bor — skript bo'lib ishga tushmasin. Faqat asosiy
+       oynadan qabul qilinadi. */
+    ipcMain.handle('list-printers', async (event) => {
+        if (!mainWindow || event.sender !== mainWindow.webContents) return [];
+        const list = await mainWindow.webContents.getPrintersAsync();
+        return list.map(p => ({ name: p.name, displayName: p.displayName || p.name }));
+    });
+
+    ipcMain.handle('print-silent', async (event, html: unknown, deviceName: unknown) => {
+        if (!mainWindow || event.sender !== mainWindow.webContents) return { ok: false, error: 'forbidden' };
+        if (typeof html !== 'string' || html.length > 200_000) return { ok: false, error: 'bad html' };
+        const device = typeof deviceName === 'string' && deviceName.length < 300 ? deviceName : undefined;
+        const win = new BrowserWindow({
+            show: false,
+            webPreferences: { javascript: false, nodeIntegration: false, contextIsolation: true, sandbox: true },
+        });
+        try {
+            await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+            return await new Promise<{ ok: boolean; error?: string }>((resolve) => {
+                win.webContents.print(
+                    { silent: true, printBackground: true, ...(device ? { deviceName: device } : {}), margins: { marginType: 'none' } },
+                    (success, reason) => resolve(success ? { ok: true } : { ok: false, error: String(reason || 'failed') }),
+                );
+            });
+        } catch (e: any) {
+            console.warn('[print-silent]', e?.message || e);
+            return { ok: false, error: String(e?.message || e) };
+        } finally {
+            /* Chop etish navbatga tushgunicha oyna yopilmasin */
+            setTimeout(() => { if (!win.isDestroyed()) win.destroy(); }, 1500);
+        }
+    });
+
     ipcMain.handle('update-app-icon', async (_event, pngBuffer: Uint8Array) => {
         try {
             const icoBuffer = pngBufferToIco(Buffer.from(pngBuffer), 256, 256);

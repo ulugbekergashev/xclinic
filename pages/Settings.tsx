@@ -33,6 +33,7 @@ import { PrintLayoutFields, mmField } from '../components/settings/PrintLayoutFi
 import { LabSettingsCard } from '../components/lab/LabSettingsCard';
 import { ExpenseControlCard } from '../components/settings/ExpenseControlCard';
 import { PaymentTypesCard } from '../components/settings/PaymentTypesCard';
+import { TicketPrinterCard } from '../components/settings/TicketPrinterCard';
 import { OnlineBookingCard } from '../components/settings/OnlineBookingCard';
 import { TelegramBotCard } from '../components/settings/TelegramBotCard';
 import { permsFor } from '../utils/accessControl';
@@ -876,7 +877,7 @@ export const Settings: React.FC<SettingsProps> = ({
       if (d.isActive) {
          const bound = [
             services.filter((s: any) => s.departmentId === d.id).length,
-            doctors.filter((x: any) => x.departmentId === d.id).length,
+            doctors.filter((x: any) => x.departmentId === d.id || x.extraDepartmentIds?.includes(d.id)).length,
          ];
          const detail = (bound[0] || bound[1])
             ? fill(t('settings.unga_x_ta_xizmat'), bound[0], bound[1])
@@ -1052,6 +1053,8 @@ export const Settings: React.FC<SettingsProps> = ({
                 {/* General Tab */}
                {activeTab === 'general' && (
                   <div className="space-y-6">
+                     {/* NAVBAT TALONI (2026-12-17) — shu kompyuterning o'zida: avtomatik va printer */}
+                     <TicketPrinterCard />
                      {/* XARAJAT NAZORATI (2026-11-26): tasdiq chegarasi va bo'lim
                          byudjeti — faqat ega; ikkalasi ham dastlab bo'sh */}
                      {userRole === UserRole.CLINIC_ADMIN && (

@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { Doctor } from '../types';
 import { formatDoctorName } from '../utils/format';
+import { pickableDoctors, worksInDepartment, doctorDepartmentIds } from '../utils/doctorDepartments';
 
 import { useLanguage } from '../context/LanguageContext';
 /* ─────────────────────────────────────────────────────────────────────────────
@@ -44,17 +45,8 @@ export interface DoctorPickerProps {
     id?: string;
 }
 
-/** Ro'yxatga tushadigan shifokorlar — bitta joyda, sinov uchun ham ochiq. */
-export function pickableDoctors(
-    doctors: Doctor[], departmentId?: string | null, currentId?: string,
-): Doctor[] {
-    return doctors.filter(d => {
-        if (currentId && d.id === currentId) return true;
-        if (d.status !== 'Active') return false;
-        // Bo'limsiz shifokor har bo'limda qoladi
-        return !departmentId || !d.departmentId || d.departmentId === departmentId;
-    });
-}
+/* Filtr qoidasi `utils/doctorDepartments.ts` da — React'siz sinov uchun. */
+export { pickableDoctors, worksInDepartment, doctorDepartmentIds };
 
 export const DoctorPicker: React.FC<DoctorPickerProps> = ({
     doctors, value, onChange, label, departmentId, emptyLabel,

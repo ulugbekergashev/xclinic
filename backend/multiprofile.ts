@@ -16,7 +16,7 @@ import { emitEvent } from './events';
 import { validateEncounterField } from '../shared/validation';
 import { checkDrugAllergy, ALLERGY_OVERRIDE_PREFIX } from '../shared/allergyMatch';
 import { parseTeeth } from '../shared/teeth';
-import { createCharge, cancelChargesBySource, payStateBySource, unpaidGate, paidChargeWhere, HttpError } from './billing';
+import { createCharge, cancelChargesBySource, payStateBySource, unpaidGate, paidChargeWhere, HttpError, writeAuditFor } from './billing';
 import { applyServiceRecipe, procedureTag, reverseMovementTx, withRetry } from './inventory';
 import { chargeBedDays } from './inpatient';
 import { som } from './money';
@@ -26,6 +26,7 @@ import { touchLastVisit, recomputeLastVisit } from './patientVisits';
 import { ageFromDob, pickReference, flagFor, loadLabResultView, staffKey } from './labResultView';
 import { autoSendLabResult } from './patientDocSend';
 import { ticketOf, withTickets, roomBoardRows } from './roomQueue';
+import { checkLateEntry, isCalendarDate, lateCheckInTime } from './lateEntry';
 import path from 'path';
 import fs from 'fs';
 
@@ -319,7 +320,21 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
         const referral = await resolveReferral(prisma, req.body, clinicId, patientId);
         if ('error' in referral) return res.status(referral.status).json({ error: referral.error, code: 'BAD_REFERRAL' });
 
-        const visitDate = date || nowDate();
+        const today = nowDate();
+        const visitDate = date || today;
+        if (!isCalendarDate(visitDate)) return res.status(400).json({ error: "Sana noto'g'ri" });
+
+        /* O'TGAN SANA (9-band, `lateEntry.ts`): shifokor yoza olmaydi; rahbar
+           bo'lmasa — ko'pi bilan 31 kun va kassasi yopilmagan kun. */
+        const isLate = visitDate < today;
+        if (isLate) {
+            const owner = req.user?.role === 'CLINIC_ADMIN' || !!req.perms?.owner;
+            const dayClosed = !owner && !!(await prisma.cashRegisterDay.findFirst({
+                where: { clinicId, date: visitDate, isClosed: true }, select: { id: true },
+            }));
+            const refusal = checkLateEntry({ date: visitDate, today, role: req.user?.role, owner, dayClosed });
+            if (refusal) return res.status(refusal.status).json({ error: refusal.error, code: refusal.code });
+        }
 
         /* TAKRORIY QABUL. Ilgari tekshiruv yo'q edi: registratura bir kunda
            ikki marta bosса, o'sha bemorga o'sha bo'limda IKKINCHI qabul va
@@ -338,13 +353,17 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
                 where: {
                     clinicId, patientId, date: visitDate,
                     departmentId: departmentId || null,
-                    status: { notIn: ['Completed', 'Cancelled'] },
+                    /* O'tgan sanali qabul doim «Yakunlangan» ochiladi — ikki marta
+                       kiritilmasin, yakunlanganlari ham sanaladi */
+                    status: { notIn: isLate ? ['Cancelled'] : ['Completed', 'Cancelled'] },
                 },
                 select: { id: true, queueNumber: true, status: true, doctorName: true },
             });
             if (open) {
                 return res.status(409).json({
-                    error: "Bu bemorga bugun shu bo'limda qabul allaqachon ochilgan",
+                    error: visitDate === today
+                        ? "Bu bemorga bugun shu bo'limda qabul allaqachon ochilgan"
+                        : `Bu bemorga ${visitDate} kuni shu bo'limda qabul allaqachon ochilgan`,
                     visitId: open.id,
                     queueNumber: open.queueNumber,
                     status: open.status,
@@ -359,7 +378,10 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
             orderBy: { queueNumber: 'desc' },
             select: { queueNumber: true },
         });
-        const queueNumber = (last?.queueNumber || 0) + 1;
+        /* O'tgan sanali qabul navbatsiz: talon, tablo va chaqiruv yo'q */
+        const queueNumber = isLate ? null : (last?.queueNumber || 0) + 1;
+        /* O'tgan kunda «kutayotgan» bemor bo'lmaydi — tarix yozuvi yopiq turadi */
+        const visitStatus = isLate ? (status === 'Cancelled' ? 'Cancelled' : 'Completed') : (status || 'Waiting');
 
         const visit = await prisma.visit.create({
             data: {
@@ -378,12 +400,23 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
                 treatmentPlan: treatmentPlan || null,
                 ...referral.data,
                 // Registratura ochsa — navbatda kutadi; shifokor o'zi ochsa — darhol ish boshlanadi
-                status: status || 'Waiting',
-                ...(status === 'In Progress' && { startedAt: new Date() }),
+                status: visitStatus,
+                ...(visitStatus === 'In Progress' && { startedAt: new Date() }),
+                ...(isLate && { lateEnteredAt: new Date(), checkInTime: lateCheckInTime(visitDate) }),
             },
             include: { patient: true, department: true, procedures: true },
         });
         emitEvent(clinicId, 'visit.created', { visitId: visit.id, departmentId: visit.departmentId });
+        if (isLate) {
+            /* Iz: kim, qachon, qaysi kunga. Kassa jurnaliga — chunki shu kuni
+               olingan to'lov o'sha kunning kassasiga tushadi. */
+            await writeAuditFor(prisma, {
+                clinicId, date: visitDate, action: 'LateEntry', entityType: 'Visit', entityId: visit.id,
+                summary: `${visit.patient?.lastName || ''} ${visit.patient?.firstName || ''}`.trim()
+                    + `: ${visitDate} sanasiga qabul kech kiritildi (${today})`,
+                byName: req.user?.name || null,
+            });
+        }
         /* «Oxirgi tashrif» — Xabarlar segmenti, «uzoq kelmaganlar»
            avtomatikasi va Bemorlar hisoboti shunga tayanadi. Ilgari hech
            qachon yangilanmasdi. Xato qabulni to'xtatmaydi. */
@@ -1407,7 +1440,8 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
 
     route('get', '/api/wards', async (req, res, clinicId) => {
         const items = await prisma.ward.findMany({
-            where: { clinicId },
+            /* O'chirilgan (arxivdagi) palata xaritada ham, yotqizishda ham yo'q */
+            where: { clinicId, isActive: true },
             include: {
                 beds: {
                     orderBy: { label: 'asc' },
@@ -1455,6 +1489,50 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
             include: { beds: true },
         });
         res.json(ward);
+    });
+
+    /* PALATANI O'CHIRISH (2026-12-18, egasining ro'yxati 8-band:
+       «palatalarni stasionardan o'chirish funksiyasi»).
+
+       · bemor yotgan palata — o'chirilmaydi (avval chiqarish yoki ko'chirish);
+       · koykalarida hech qachon bemor yotmagan — butunlay o'chadi;
+       · tarixi bor — ARXIVGA (isActive=false): xaritada, yotqizishda va
+         koyka hisobida yo'q, lekin eski yotqizishlar o'z palatasini ko'rsatadi.
+       Foydalanuvchi uchun ikkalasi ham bir xil — palata ro'yxatdan yo'qoladi. */
+    route('delete', '/api/wards/:id', async (req, res, clinicId) => {
+        if (nurseDenied(req, res)) return;
+        if (!(await owns('ward', req.params.id, clinicId))) return res.status(403).json({ error: "Ruxsat yo'q" });
+        const ward = await prisma.ward.findUnique({
+            where: { id: req.params.id },
+            include: { beds: { include: {
+                admissions: { select: { id: true, status: true } },
+                /* Ko'chirishda Admission.bedId yangi koykaga o'tadi — eski koyka
+                   faqat ko'chirish yozuvida qoladi va o'chirilmaydi (FK) */
+                _count: { select: { transferFrom: true, transferTo: true } },
+            } } },
+        });
+        if (!ward || !ward.isActive) return res.status(404).json({ error: 'Palata topilmadi' });
+        const lying = ward.beds.filter((b: any) => b.admissions.some((a: any) => a.status === 'Active'));
+        if (lying.length) {
+            return res.status(409).json({
+                error: `Palatada bemor yotibdi (${lying.map((b: any) => b.label).join(', ')}) — avval chiqaring yoki boshqa palataga ko'chiring`,
+                code: 'WARD_OCCUPIED',
+            });
+        }
+        const hasHistory = ward.beds.some((b: any) =>
+            b.admissions.length > 0 || b._count.transferFrom > 0 || b._count.transferTo > 0);
+        if (hasHistory) {
+            await prisma.$transaction([
+                prisma.bed.updateMany({ where: { wardId: ward.id }, data: { status: 'Blocked' } }),
+                prisma.ward.update({ where: { id: ward.id }, data: { isActive: false } }),
+            ]);
+            return res.json({ success: true, archived: true });
+        }
+        await prisma.$transaction([
+            prisma.bed.deleteMany({ where: { wardId: ward.id } }),
+            prisma.ward.delete({ where: { id: ward.id } }),
+        ]);
+        res.json({ success: true, archived: false });
     });
 
     route('get', '/api/admissions', async (req, res, clinicId) => {
@@ -1507,6 +1585,7 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
             const bed = await prisma.bed.findUnique({ where: { id: bedId }, include: { ward: true } });
             if (!bed || bed.ward.clinicId !== clinicId) return res.status(400).json({ error: 'Koyka topilmadi' });
             if (bed.status === 'Occupied') return res.status(409).json({ error: 'Koyka band' });
+            if (!bed.ward.isActive) return res.status(409).json({ error: "Bu palata o'chirilgan" });
         }
 
         const admission = await prisma.admission.create({
@@ -1534,6 +1613,7 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
                 const bed = await prisma.bed.findUnique({ where: { id: bedId }, include: { ward: true } });
                 if (!bed || bed.ward.clinicId !== clinicId) return res.status(400).json({ error: 'Koyka topilmadi' });
                 if (bed.status === 'Occupied') return res.status(409).json({ error: 'Koyka band' });
+                if (!bed.ward.isActive) return res.status(409).json({ error: "Bu palata o'chirilgan" });
                 await prisma.bed.update({ where: { id: bedId }, data: { status: 'Occupied' } });
             }
             if (existing.bedId) await prisma.bed.update({ where: { id: existing.bedId }, data: { status: 'Free' } });

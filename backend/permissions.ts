@@ -280,6 +280,8 @@ export const RULES: Rule[] = [
     // Palata to'ri — sozlama.
     { method: 'POST', path: '/api/wards', roles: owner() },
     { method: 'PUT', path: '/api/wards/:id', roles: owner() },
+    /* Palatani o'chirish (2026-12-18) — tahrirlash bilan bir xil: ega yoki «Sozlamalar» ruxsati */
+    { method: 'DELETE', path: '/api/wards/:id', roles: owner() },
     /* Koyka qo'shish va ta'mirga chiqarish — registrator ham qiladi:
        u palata to'rini kunlik boshqaradi. O'chirish faqat egada. */
     { method: 'POST', path: '/api/wards/:id/beds', roles: owner(R) },

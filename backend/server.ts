@@ -818,8 +818,51 @@ const clinicForRole = (clinic: any, role: string | undefined) => {
    matnli parolni). */
 const STAFF_SALARY_FIELDS = ['percentage', 'salaryType', 'fixedSalary'];
 
+/* Qo'shimcha bo'limlar (migratsiya 0055) jadvaldan keladi, frontga esa
+   oddiy id ro'yxati bo'lib boradi: `extraDepartmentIds`. */
+const EXTRA_DEPS_INCLUDE = { extraDepartments: { select: { departmentId: true } } } as const;
+const withExtraDeps = (row: any) => {
+    if (!row || !Array.isArray(row.extraDepartments)) return row;
+    const { extraDepartments, ...rest } = row;
+    return { ...rest, extraDepartmentIds: extraDepartments.map((x: any) => x.departmentId) };
+};
+
+/* QO'SHIMCHA BO'LIMLARNI SAQLASH (2026-12-18, egasi: «stomatolog rentgen
+   diagnostika ham qiladi»). Ro'yxat to'liq almashtiriladi. Begona klinika
+   bo'limi rad etiladi; asosiy bo'lim va takrorlar jimgina tashlanadi —
+   ular xato emas, formaning tabiiy holati (asosiy bo'lim o'zgarganda). */
+/** Qo'shimcha bo'limlar shu klinikaniki ekanini YARATISHDAN OLDIN tekshiradi:
+    aks holda shifokor yaratilib, javob 400 bo'lardi (yarim yozuv). */
+async function extraDepartmentsError(clinicId: string, raw: unknown): Promise<string | null> {
+    if (raw === undefined || raw === null) return null;
+    if (!Array.isArray(raw)) return "Qo'shimcha bo'limlar ro'yxat bo'lishi kerak";
+    const ids = [...new Set(raw.map(x => String(x || '')).filter(Boolean))];
+    if (!ids.length) return null;
+    const found = await prisma.department.count({ where: { id: { in: ids }, clinicId } });
+    return found === ids.length ? null : "Bo'lim topilmadi yoki boshqa klinikaga tegishli";
+}
+
+async function saveExtraDepartments(
+    clinicId: string, doctorId: string, raw: unknown,
+): Promise<string | null> {
+    if (raw === undefined) return null;
+    if (raw !== null && !Array.isArray(raw)) return "Qo'shimcha bo'limlar ro'yxat bo'lishi kerak";
+    const doc = await prisma.doctor.findUnique({ where: { id: doctorId }, select: { departmentId: true } });
+    const ids = [...new Set(((raw as unknown[]) || []).map(x => String(x || '')).filter(Boolean))]
+        .filter(id => id !== doc?.departmentId);
+    if (ids.length) {
+        const found = await prisma.department.count({ where: { id: { in: ids }, clinicId } });
+        if (found !== ids.length) return "Bo'lim topilmadi yoki boshqa klinikaga tegishli";
+    }
+    await prisma.$transaction([
+        prisma.doctorDepartment.deleteMany({ where: { doctorId } }),
+        ...ids.map(departmentId => prisma.doctorDepartment.create({ data: { clinicId, doctorId, departmentId } })),
+    ]);
+    return null;
+}
+
 const staffForRole = (row: any, role: string | undefined) => {
-    const { password, ...safe } = row || {};
+    const { password, ...safe } = withExtraDeps(row) || {};
     if (role !== 'CLINIC_ADMIN') {
         for (const f of STAFF_SALARY_FIELDS) delete safe[f];
     }
@@ -4750,7 +4793,8 @@ app.get('/api/doctors', authenticateToken, async (req, res) => {
             where: {
                 clinicId: clinicId as string,
                 status: { not: 'Deleted' }
-            }
+            },
+            include: EXTRA_DEPS_INCLUDE,
         });
         const role = (req as any).user?.role;
         res.json(doctors.map((d: any) => staffForRole(d, role)));
@@ -4801,6 +4845,8 @@ app.post('/api/doctors', authenticateToken, STAFF, async (req, res) => {
            esa shifokorlarni aynan bo'lim bo'yicha filtrlaydi. */
         const common = await staffCommonFields(req, clinicId as string, req.body);
         if (!common.ok) return res.status(400).json({ error: common.error });
+        const extraCheck = await extraDepartmentsError(clinicId as string, req.body.extraDepartmentIds);
+        if (extraCheck) return res.status(400).json({ error: extraCheck });
 
         const data: any = {
             firstName, lastName, specialty, phone, clinicId, username, password: passwordData,
@@ -4817,7 +4863,10 @@ app.post('/api/doctors', authenticateToken, STAFF, async (req, res) => {
         if (email) data.email = email;
 
         const newDoctor = await prisma.doctor.create({ data });
-        res.json(newDoctor);
+        const extraErr = await saveExtraDepartments(clinicId as string, newDoctor.id, req.body.extraDepartmentIds);
+        if (extraErr) return res.status(400).json({ error: extraErr });
+        const created = await prisma.doctor.findUnique({ where: { id: newDoctor.id }, include: EXTRA_DEPS_INCLUDE });
+        res.json(staffForRole(created, (req as any).user?.role));
     } catch (error: any) {
         console.error('Doctor creation error:', error);
         if (error.code === 'P2002') {
@@ -4854,6 +4903,8 @@ app.put('/api/doctors/:id', authenticateToken, STAFF, async (req, res) => {
         const scopedDoc = getScopedClinicId(req);
         const commonDoc = await staffCommonFields(req, scopedDoc as string, req.body);
         if (!commonDoc.ok) return res.status(400).json({ error: commonDoc.error });
+        const extraCheckDoc = await extraDepartmentsError(scopedDoc as string, req.body.extraDepartmentIds);
+        if (extraCheckDoc) return res.status(400).json({ error: extraCheckDoc });
 
         const updateData: any = { ...commonDoc.data };
         if (firstName !== undefined) updateData.firstName = firstName;
@@ -4878,11 +4929,22 @@ app.put('/api/doctors/:id', authenticateToken, STAFF, async (req, res) => {
             updateData.password = await bcrypt.hash(password, salt);
         }
         
-        const doctor = await prisma.doctor.update({
+        await prisma.doctor.update({
             where: { id: req.params.id },
             data: updateData
         });
-        res.json(doctor);
+        /* Asosiy bo'lim o'zgarib, qo'shimchalardan biriga tushgan bo'lsa —
+           u qo'shimchadan chiqadi (bitta bo'lim ikki marta turmaydi). */
+        const extraRaw = req.body.extraDepartmentIds !== undefined
+            ? req.body.extraDepartmentIds
+            : (updateData.departmentId
+                ? (await prisma.doctorDepartment.findMany({ where: { doctorId: req.params.id }, select: { departmentId: true } }))
+                    .map((x: any) => x.departmentId)
+                : undefined);
+        const extraErr = await saveExtraDepartments(scopedDoc as string, req.params.id, extraRaw);
+        if (extraErr) return res.status(400).json({ error: extraErr });
+        const doctor = await prisma.doctor.findUnique({ where: { id: req.params.id }, include: EXTRA_DEPS_INCLUDE });
+        res.json(staffForRole(doctor, (req as any).user?.role));
     } catch (error: any) {
         console.error('Doctor update error:', error);
         if (error.code === 'P2002') {
@@ -4995,7 +5057,7 @@ app.get('/api/staff', authenticateToken, async (req, res) => {
                     specialty: true, status: true, username: true, departmentId: true,
                     room: true, startHour: true, endHour: true, color: true,
                     percentage: true, salaryType: true, fixedSalary: true, secondaryPhone: true,
-                    workDays: true,
+                    workDays: true, ...EXTRA_DEPS_INCLUDE,
                 },
             }),
             prisma.receptionist.findMany({
@@ -5651,12 +5713,15 @@ app.get('/api/services', authenticateToken, async (req, res) => {
         if (doctorId) {
             const doc = await prisma.doctor.findFirst({
                 where: { id: doctorId, clinicId: clinicId as string },
-                select: { departmentId: true },
+                select: { departmentId: true, ...EXTRA_DEPS_INCLUDE },
             });
             if (doc?.departmentId) {
                 /* Bo'limsiz xizmatlar ham qoladi: ular umumiy (masalan
-                   «Qayta ko'rik») va hech bir bo'limga biriktirilmagan. */
-                departmentFilter = { OR: [{ departmentId: doc.departmentId }, { departmentId: null }] };
+                   «Qayta ko'rik») va hech bir bo'limga biriktirilmagan.
+                   Qo'shimcha bo'limlar (0055) ham: stomatolog rentgenni
+                   ham ko'radi. */
+                const deps = [doc.departmentId, ...doc.extraDepartments.map((x: any) => x.departmentId)];
+                departmentFilter = { OR: [{ departmentId: { in: deps } }, { departmentId: null }] };
             }
         }
 

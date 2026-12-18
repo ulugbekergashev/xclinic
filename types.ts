@@ -55,6 +55,9 @@ export interface Doctor {
   /* Bazada bor va Registraturada shifokorlarni bo'lim bo'yicha
      filtrlashda ISHLATILADI, lekin bu yerda e'lon qilinmagan edi. */
   departmentId?: string | null;
+  /** Qo'shimcha bo'limlar (migratsiya 0055): shifokor shu bo'limlar
+      qabulida ham tanlanadi. Asosiysi — `departmentId`. */
+  extraDepartmentIds?: string[];
 }
 
 export interface Receptionist {
@@ -755,6 +758,8 @@ export interface Visit {
   date: string; // YYYY-MM-DD
   checkInTime: string; // ISO DateTime
   checkOutTime?: string; // ISO DateTime
+  /** O'tgan sanaga kech kiritilgan qabul: haqiqiy kiritilgan vaqt (0056) */
+  lateEnteredAt?: string | null;
   /** To'liq zanjir: registratura ochadi -> chaqiriladi -> qabulda ->
    *  tahlilga ketsa AwaitingResults -> qaytib yakunlanadi */
   status: 'Waiting' | 'Called' | 'In Progress' | 'AwaitingResults' | 'Completed' | 'Cancelled';
