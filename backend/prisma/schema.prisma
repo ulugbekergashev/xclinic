@@ -802,6 +802,8 @@ model ServiceCategory {
   name     String
   clinicId String
   services Service[]
+  /// Migratsiya 0057: kategoriya bo'yicha shifokor foizi
+  doctorRates DoctorServiceRate[]
   clinic   Clinic    @relation(fields: [clinicId], references: [id])
 
   @@unique([clinicId, name])
@@ -1814,6 +1816,9 @@ model DoctorServiceRate {
   /// NULL — stavka butun bo'limga, ikkisi ham NULL — umumiy stavka
   serviceId    Int?
   departmentId String?
+  /// Migratsiya 0057: bo'lim ichidagi kategoriya (terapiya, jarrohlik…).
+  /// serviceId NULL bo'lganda ishlaydi; kategoriya o'chsa qator ham o'chadi.
+  categoryId   String?
   percent      Float
   /// Doctor | Assistant — bitta muolajada ikki kishi ishlaydi
   role         String   @default("Doctor")
@@ -1823,6 +1828,7 @@ model DoctorServiceRate {
   doctor     Doctor      @relation(fields: [doctorId], references: [id])
   service    Service?    @relation(fields: [serviceId], references: [id])
   department Department? @relation(fields: [departmentId], references: [id])
+  category   ServiceCategory? @relation(fields: [categoryId], references: [id], onDelete: Cascade)
 
   @@unique([doctorId, serviceId, role])
   @@index([doctorId])

@@ -17,7 +17,7 @@ import type express from 'express';
 import { som } from './money';
 import { tashkentDateStr, tashkentMonthStart, tashkentRangeBounds, TASHKENT_OFFSET_MS } from './tashkentTime';
 import { financialSnapshot } from './snapshot';
-import { pickRate, chargeDepartment } from './payroll';
+import { pickRate, chargeRateTarget } from './payroll';
 import { patientReport } from './patientVisits';
 import { previousPeriod } from './period';
 import { serviceReport, recipeCostByService, catalogMatcher, chargeDepartmentId, periodChargesWhere } from './serviceReport';
@@ -281,7 +281,7 @@ export function registerReportRoutes(app: express.Express, deps: Deps) {
                         select: {
                             doctorId: true, serviceId: true, status: true,
                             visit: { select: { departmentId: true } },
-                            service: { select: { departmentId: true } },
+                            service: { select: { departmentId: true, categoryId: true } },
                         },
                     },
                 },
@@ -342,9 +342,7 @@ export function registerReportRoutes(app: express.Express, deps: Deps) {
             const r = rows.get(c.doctorId);
             const doc = doctors.find((d: any) => d.id === c.doctorId);
             const { percent } = pickRate(
-                rates, c.doctorId, c.serviceId ?? null,
-                chargeDepartment(c, doc),
-                doc?.percentage ?? 0,
+                rates, c.doctorId, chargeRateTarget(c, doc), doc?.percentage ?? 0,
             );
             r.accrued = round(r.accrued + (p.amount || 0) * (percent / 100));
         }

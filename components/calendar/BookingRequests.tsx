@@ -82,17 +82,17 @@ export function BookingRequests({ appointments }: Props) {
     return (
         <div ref={boxRef} className="relative">
             <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} aria-haspopup="dialog"
-                className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border text-[13px] font-semibold text-amber-800 dark:text-amber-300 transition-colors ${open
+                className={`shrink-0 inline-flex items-center gap-1.5 h-9 px-3 max-md:px-2.5 rounded-xl border text-[13px] font-semibold text-amber-800 dark:text-amber-300 transition-colors ${open
                     ? 'border-amber-500/60 bg-amber-500/20'
                     : 'border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/15'}`}>
                 <Clock className="w-4 h-4" />
                 {t('booking.button')}
                 <span className="min-w-[20px] h-5 px-1.5 grid place-items-center rounded-full bg-amber-500 text-white text-[11px] font-bold tabular-nums">{rows.length}</span>
-                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
+                <ChevronDown className={`w-3.5 h-3.5 max-md:hidden transition-transform ${open ? 'rotate-180' : ''}`} />
             </button>
             {open && (
         <section role="dialog" aria-labelledby="booking-req-title"
-            className="absolute right-0 top-full mt-2 z-40 w-[460px] max-w-[calc(100vw-2rem)] max-h-[min(70vh,560px)] overflow-y-auto rounded-2xl border border-line bg-surface shadow-xl p-4">
+            className="absolute right-0 max-md:right-auto max-md:left-0 top-full mt-2 z-40 w-[460px] max-w-[calc(100vw-2rem)] max-h-[min(70vh,560px)] overflow-y-auto rounded-2xl border border-line bg-surface shadow-xl p-4">
             <h2 id="booking-req-title" className="flex items-center gap-2 text-sm font-bold text-ink">
                 <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400" /> {fill(t('booking.title'), rows.length)}
             </h2>
@@ -103,8 +103,11 @@ export function BookingRequests({ appointments }: Props) {
                     const isMoving = moving === a.id;
                     return (
                         <li key={a.id} className="py-2.5">
+                            {/* Telefonda matn butun qatorda, tugmalar ostida: ilgari
+                                matn `flex-1` bilan nolgacha siqilib, har so'z alohida
+                                qatorga tushardi va tugmalar ustiga chiqardi. */}
                             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                                <div className="min-w-0 flex-1">
+                                <div className="min-w-0 flex-1 max-md:basis-full">
                                     <p className="text-sm font-semibold text-ink truncate">
                                         {a.patientName}
                                         {phone && <a href={`tel:${phone.replace(/\s/g, '')}`} className="ml-2 text-xs font-normal text-muted tabular-nums hover:underline">{phone}</a>}
@@ -116,7 +119,7 @@ export function BookingRequests({ appointments }: Props) {
                                         </span>
                                     </p>
                                 </div>
-                                <span className="flex items-center gap-1.5">
+                                <span className="flex items-center gap-1.5 max-md:w-full">
                                     <button type="button" disabled={!!busy} onClick={() => reject(a)} aria-label={fill(t('booking.rejectQ'), a.patientName)}
                                         className="h-8 w-8 grid place-items-center rounded-lg border border-line text-faint hover:text-red-600 hover:border-red-300 disabled:opacity-50">
                                         <X className="w-4 h-4" />
@@ -126,7 +129,7 @@ export function BookingRequests({ appointments }: Props) {
                                         {t('booking.otherTime')}
                                     </button>
                                     <button type="button" disabled={!!busy} onClick={() => confirm(a)}
-                                        className="inline-flex items-center gap-1 h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-50">
+                                        className="inline-flex items-center justify-center gap-1 h-8 px-3 max-md:h-9 max-md:flex-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-50">
                                         <Check className="w-3.5 h-3.5" /> {t('booking.confirm')}
                                     </button>
                                 </span>

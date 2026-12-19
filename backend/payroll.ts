@@ -38,8 +38,13 @@ const round = som;
 
 /* ─── STAVKA TANLASH — YAGONA NUSXA ────────────────────────────────────────
 
-   Aniqroq stavka umumiyroqni yengadi: xizmat > bo'lim > umumiy stavka >
-   shifokorning kartasidagi foiz.
+   Aniqroq stavka umumiyroqni yengadi: xizmat > kategoriya > bo'lim >
+   umumiy stavka > shifokorning kartasidagi foiz.
+
+   KATEGORIYA (2026-12-19, klinika so'rovi): bo'lim ichidagi kichik bo'lim —
+   stomatologiyada terapiya, jarrohlik, ortodontiya… Bu prayslistdagi
+   xizmat kategoriyasi. Stavka qatorida `departmentId` ham turadi: bitta
+   kategoriya ikki bo'limda bo'lsa, har birida o'z foizi.
 
    NIMA UCHUN EKSPORT QILINADI. Bu tartib IKKI JOYDA kerak: vedomost
    (shu fayl) va «Shifokorlar» hisoboti (`reports.ts`). Ilgari ular
@@ -49,22 +54,40 @@ const round = som;
 
    `basis` — qaysi qoida ishlagani. Vedomost uni foydalanuvchiga
    ko'rsatadi: "nega aynan bu foiz?" degan savol javobsiz qolmasin. */
-export type RateBasis = 'xizmat' | "bo'lim" | 'umumiy stavka' | 'shifokor foizi';
+export type RateBasis = 'xizmat' | 'kategoriya' | "bo'lim" | 'umumiy stavka' | 'shifokor foizi';
+
+/** Qator nimaga tegishli — stavka shu uchta belgi bo'yicha tanlanadi */
+export type RateTarget = {
+    serviceId: number | null;
+    categoryId: string | null;
+    departmentId: string | null;
+};
 
 export function pickRate(
-    rates: any[], doctorId: string, serviceId: number | null,
-    departmentId: string | null, fallback: number, role = 'Doctor',
+    rates: any[], doctorId: string, target: RateTarget, fallback: number, role = 'Doctor',
 ): { percent: number; basis: RateBasis } {
+    const { serviceId, categoryId, departmentId } = target;
     const mine = rates.filter(r => r.doctorId === doctorId && r.role === role);
+    /* Xizmatsiz qatorlar — kategoriya ham bo'lmasa, bo'lim yoki umumiy.
+       `categoryId == null` SHART: busiz kategoriya qatori bo'lim yoki
+       umumiy stavka bo'lib o'qilardi. */
+    const wide = mine.filter(r => r.serviceId == null);
     if (serviceId != null) {
         const s = mine.find(r => r.serviceId === serviceId);
         if (s) return { percent: s.percent, basis: 'xizmat' };
     }
+    if (categoryId) {
+        const ofCat = wide.filter(r => r.categoryId === categoryId);
+        const c = ofCat.find(r => departmentId && r.departmentId === departmentId)
+            || ofCat.find(r => r.departmentId == null);
+        if (c) return { percent: c.percent, basis: 'kategoriya' };
+    }
+    const plain = wide.filter(r => r.categoryId == null);
     if (departmentId) {
-        const d = mine.find(r => r.serviceId == null && r.departmentId === departmentId);
+        const d = plain.find(r => r.departmentId === departmentId);
         if (d) return { percent: d.percent, basis: "bo'lim" };
     }
-    const g = mine.find(r => r.serviceId == null && r.departmentId == null);
+    const g = plain.find(r => r.departmentId == null);
     if (g) return { percent: g.percent, basis: 'umumiy stavka' };
     return { percent: fallback, basis: 'shifokor foizi' };
 }
@@ -80,6 +103,22 @@ export function chargeDepartment(
     doc?: { departmentId?: string | null } | null,
 ): string | null {
     return c.service?.departmentId || c.visit?.departmentId || doc?.departmentId || null;
+}
+
+/** Hisob qatorining stavka belgilari: xizmat, uning kategoriyasi, bo'lim */
+export function chargeRateTarget(
+    c: {
+        serviceId?: number | null;
+        service?: { departmentId?: string | null; categoryId?: string | null } | null;
+        visit?: { departmentId?: string | null } | null;
+    },
+    doc?: { departmentId?: string | null } | null,
+): RateTarget {
+    return {
+        serviceId: c.serviceId ?? null,
+        categoryId: c.service?.categoryId || null,
+        departmentId: chargeDepartment(c, doc),
+    };
 }
 
 /* ─── ULUSH HISOBI — YAGONA NUSXA ────────────────────────────────────────
@@ -105,7 +144,7 @@ export async function computePayroll(prisma: any, clinicId: string, from: string
                         doctorId: true, doctorName: true, serviceId: true,
                         name: true, source: true, status: true,
                         visit: { select: { departmentId: true } },
-                        service: { select: { departmentId: true } },
+                        service: { select: { departmentId: true, categoryId: true } },
                     },
                 },
             },
@@ -157,9 +196,7 @@ export async function computePayroll(prisma: any, clinicId: string, from: string
         const g = byDoctor.get(c.doctorId);
         const amount = round(p.amount || 0);   // qaytarish manfiy
         const { percent, basis } = pickRate(
-            rates, c.doctorId, c.serviceId ?? null,
-            chargeDepartment(c, doc),
-            doc?.percentage ?? 0,
+            rates, c.doctorId, chargeRateTarget(c, doc), doc?.percentage ?? 0,
         );
         const share = round(amount * (percent / 100));
 
@@ -363,6 +400,7 @@ export function registerPayrollRoutes(app: express.Express, deps: Deps) {
             include: {
                 service: { select: { id: true, name: true } },
                 department: { select: { id: true, name: true } },
+                category: { select: { id: true, name: true } },
             },
             orderBy: [{ doctorId: 'asc' }, { role: 'asc' }],
         });
@@ -384,6 +422,23 @@ export function registerPayrollRoutes(app: express.Express, deps: Deps) {
         }
 
         const input = Array.isArray(req.body?.rates) ? req.body.rates : [];
+
+        /* ESKI SAHIFA HIMOYASI (0057). Hammasini almashtirish sababli,
+           `categoryId` ni bilmaydigan eski sahifa (keshlangan brauzer,
+           yangilanmagan kompyuter) kategoriya qatorlarini oddiy bo'lim
+           qatori qilib qaytarib yuborardi — kategoriya foizi jimgina bo'lim
+           foiziga aylanib, pul o'zgarardi. Yangi sahifa HAR qatorda
+           `categoryId` kalitini yuboradi (bo'sh bo'lsa null). */
+        const knowsCategories = input.length === 0 || input.some((r: any) => r && 'categoryId' in r);
+        if (!knowsCategories) {
+            const catRows = await prisma.doctorServiceRate.count({ where: { clinicId, doctorId, categoryId: { not: null } } });
+            if (catRows > 0) {
+                return res.status(409).json({
+                    code: 'RATES_CLIENT_OUTDATED',
+                    error: "Sahifa eskirgan: kategoriya foizlari bor. Sahifani yangilang (Ctrl+R) va qayta saqlang.",
+                });
+            }
+        }
         const clean: any[] = [];
         const seen = new Set<string>();
 
@@ -395,11 +450,18 @@ export function registerPayrollRoutes(app: express.Express, deps: Deps) {
             const role = r?.role === 'Assistant' ? 'Assistant' : 'Doctor';
             const serviceId = r?.serviceId != null && r.serviceId !== '' ? Number(r.serviceId) : null;
             const departmentId = r?.departmentId ? String(r.departmentId) : null;
+            const categoryId = r?.categoryId ? String(r.categoryId) : null;
+
+            /* Xizmat stavkasi kategoriyadan aniqroq — ikkalasi bitta qatorda
+               bo'lsa, qaysi biri nazarda tutilgani noma'lum. */
+            if (serviceId != null && categoryId) {
+                return res.status(400).json({ error: 'Qatorda xizmat yoki kategoriya — ikkalasi emas' });
+            }
 
             /* Unikal indeks NULL larni teng deb hisoblamaydi, ya'ni
                "hamma xizmatga" stavkasini ikki marta yozish MUMKIN.
                Shuning uchun takrorni shu yerda tutamiz. */
-            const key = `${serviceId ?? 'all'}:${departmentId ?? 'all'}:${role}`;
+            const key = `${serviceId ?? 'all'}:${categoryId ?? 'all'}:${departmentId ?? 'all'}:${role}`;
             if (seen.has(key)) {
                 return res.status(400).json({ error: 'Bir xil stavka ikki marta kiritilgan' });
             }
@@ -417,8 +479,14 @@ export function registerPayrollRoutes(app: express.Express, deps: Deps) {
                     return res.status(404).json({ error: "Bo'lim topilmadi" });
                 }
             }
+            if (categoryId) {
+                const cat = await prisma.serviceCategory.findUnique({ where: { id: categoryId } });
+                if (!cat || cat.clinicId !== clinicId) {
+                    return res.status(404).json({ error: 'Kategoriya topilmadi' });
+                }
+            }
 
-            clean.push({ clinicId, doctorId, serviceId, departmentId, percent: round(percent), role });
+            clean.push({ clinicId, doctorId, serviceId, categoryId, departmentId, percent: round(percent), role });
         }
 
         await prisma.doctorServiceRate.deleteMany({ where: { clinicId, doctorId } });

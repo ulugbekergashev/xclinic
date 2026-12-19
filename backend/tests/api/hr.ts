@@ -204,6 +204,7 @@ async function main() {
 
         await shareAndRunGuards(token, docId);
         await dailyShare(token);
+        await categoryShare(token);
     }
 
     /* ═══ 6. DAVOMAT ══════════════════════════════════════════════════ */
@@ -493,6 +494,86 @@ async function dailyShare(token: string) {
     const today = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
     const run = await api('POST', '/payroll/runs', { periodFrom: today, periodTo: today });
     ok("oy ichida berilgan oyga eski vedomost yaratilmaydi (409)", run.status === 409, `status: ${run.status}, ${JSON.stringify(run.data).slice(0, 120)}`);
+}
+
+/* ═══ 5f. KATEGORIYA FOIZI ═══════════════════════════════════════════════
+
+   Klinika so'rovi 2026-12-19: stomatologiya ichidagi kichik bo'limlarga
+   (terapiya, jarrohlik…) alohida foiz. Kategoriya — prayslistdagi toifa.
+   Bo'lim 40%, kategoriya 25%: kategoriyali xizmat 25% dan, kategoriyasiz
+   xizmat 40% dan. Vedomost va «Shifokorlar» hisoboti bir xil raqam beradi.
+   Kategoriya o'chirilsa — foizi ham o'chadi, umumiy stavkaga aylanmaydi. */
+async function categoryShare(token: string) {
+    console.log("\n═══ 5f. KATEGORIYA FOIZI ═════════════════════════════");
+    const api = (m: string, p: string, b?: any) => call(m, p, b, token);
+    const t = tag();
+    const today = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+
+    const dep = (await api('POST', '/departments', { name: `Stom ${t}`, code: `ST${t}`, type: 'CLINICAL' })).data;
+    const cat = (await api('POST', '/categories', { name: `Jarrohlik ${t}` })).data;
+    const cat2 = (await api('POST', '/categories', { name: `Bo'sh toifa ${t}` })).data;
+    ok("bo'lim va ikki kategoriya yaratildi", !!dep?.id && !!cat?.id && !!cat2?.id, JSON.stringify({ dep, cat }).slice(0, 160));
+    if (!dep?.id || !cat?.id || !cat2?.id) return;
+
+    const doc = (await api('POST', '/doctors', {
+        firstName: 'Kategoriya', lastName: `Stom${t}`, specialty: 'Stomatolog', phone: `+99893${t.slice(0, 7)}`,
+        status: 'Active', username: `catd${t}`, password: 'testpass123', percentage: 10, departmentId: dep.id,
+    })).data;
+    const svcA = (await api('POST', '/services', { name: `Tish olish ${t}`, price: 100000, duration: 15, departmentId: dep.id, categoryId: cat.id })).data;
+    const svcB = (await api('POST', '/services', { name: `Plomba ${t}`, price: 100000, duration: 15, departmentId: dep.id })).data;
+    ok('shifokor (10%) va ikki xizmat yaratildi', !!doc?.id && !!svcA?.id && !!svcB?.id);
+    if (!doc?.id || !svcA?.id || !svcB?.id) return;
+
+    const save = await api('PUT', `/doctor-rates/${doc.id}`, { rates: [
+        { departmentId: dep.id, percent: 40 },
+        { departmentId: dep.id, categoryId: cat.id, percent: 25 },
+        { departmentId: dep.id, categoryId: cat2.id, percent: 33 },
+    ] });
+    ok("bo'lim 40% + kategoriya 25% saqlandi", save.status === 200 && save.data?.length === 3, `status: ${save.status}, ${JSON.stringify(save.data).slice(0, 160)}`);
+    const list = (await api('GET', `/doctor-rates?doctorId=${doc.id}`)).data || [];
+    const catRow = list.find((r: any) => r.categoryId === cat.id);
+    ok("o'qishda kategoriya nomi bilan qaytadi", catRow?.percent === 25 && catRow?.category?.name === cat.name && catRow?.departmentId === dep.id,
+        JSON.stringify(catRow).slice(0, 160));
+
+    const both = await api('PUT', `/doctor-rates/${doc.id}`, { rates: [{ serviceId: svcA.id, categoryId: cat.id, percent: 5 }] });
+    ok('bitta qatorda xizmat ham kategoriya ham — 400', both.status === 400, `status: ${both.status}`);
+    const ghost = await api('PUT', `/doctor-rates/${doc.id}`, { rates: [{ categoryId: 'yoq-bunday-toifa', percent: 5 }] });
+    ok("yo'q kategoriya — 404", ghost.status === 404, `status: ${ghost.status}`);
+    const dup = await api('PUT', `/doctor-rates/${doc.id}`, { rates: [
+        { departmentId: dep.id, categoryId: cat.id, percent: 25 }, { departmentId: dep.id, categoryId: cat.id, percent: 30 },
+    ] });
+    ok('bir kategoriya ikki marta — 400', dup.status === 400, `status: ${dup.status}`);
+    const old = await api('PUT', `/doctor-rates/${doc.id}`, { rates: [{ departmentId: dep.id, percent: 40 }, { departmentId: dep.id, percent: 25 }] });
+    ok("categoryId ni bilmaydigan eski sahifa — 409, kategoriya foizi bo'limga aylanmaydi", old.status === 409 && old.data?.code === 'RATES_CLIENT_OUTDATED',
+        `status: ${old.status}`);
+    const kept = (await api('GET', `/doctor-rates?doctorId=${doc.id}`)).data || [];
+    ok("rad etilgan saqlash eski foizlarni o'chirmadi", kept.length === 3, String(kept.length));
+
+    const pid = (await api('POST', '/patients', { firstName: 'Toifa', lastName: `Bemor${t}`, phone: `+99894${t.slice(0, 7)}`, gender: 'Male', force: true })).data?.id;
+    const visit = (await api('POST', '/visits', { patientId: pid, doctorId: doc.id, departmentId: dep.id, force: true })).data;
+    for (const serviceId of [svcA.id, svcB.id]) {
+        await api('POST', `/visits/${visit?.id}/procedures`, { serviceId, force: true });
+    }
+    const open = ((await api('GET', `/charges?patientId=${pid}`)).data || []).filter((c: any) => c.status !== 'Paid' && c.status !== 'Cancelled');
+    for (const c of open) await api('POST', '/payments', { chargeIds: [c.id], amount: Math.round(c.total - (c.paidAmount || 0)), method: 'Cash' });
+    ok("ikki xizmat to'landi", open.length === 2, String(open.length));
+
+    const pre = (await api('GET', `/payroll/preview?from=${today}&to=${today}`)).data;
+    const line = (pre?.lines || []).find((l: any) => l.doctorId === doc.id);
+    const itA = line?.items?.find((i: any) => i.name?.includes('Tish olish'));
+    const itB = line?.items?.find((i: any) => i.name?.includes('Plomba'));
+    ok('kategoriyali xizmat — 25% (kategoriya)', itA?.percent === 25 && itA?.basis === 'kategoriya' && itA?.share === 25000, JSON.stringify(itA));
+    ok("kategoriyasiz xizmat — 40% (bo'lim)", itB?.percent === 40 && itB?.basis === "bo'lim" && itB?.share === 40000, JSON.stringify(itB));
+    ok('vedomostda jami 65 000', line?.accrued === 65000, String(line?.accrued));
+    const rep = (await api('GET', `/reports/doctors?from=${today}&to=${today}`)).data;
+    const repRow = (rep?.doctors || []).find((d: any) => d.doctorId === doc.id);
+    ok("«Shifokorlar» hisoboti ham 65 000", repRow?.accrued === 65000, JSON.stringify(repRow || {}).slice(0, 160));
+
+    const delCat = await api('DELETE', `/categories/${cat2.id}`);
+    ok("xizmatsiz kategoriya o'chirildi", delCat.status === 200, `status: ${delCat.status}`);
+    const after = (await api('GET', `/doctor-rates?doctorId=${doc.id}`)).data || [];
+    ok("o'chgan kategoriya foizi ham o'chdi", after.length === 2 && !after.some((r: any) => r.percent === 33), JSON.stringify(after.map((r: any) => [r.categoryId, r.departmentId, r.percent])));
+    ok("umumiy stavka paydo bo'lmadi", !after.some((r: any) => r.serviceId == null && r.categoryId == null && r.departmentId == null));
 }
 
 function finish() {

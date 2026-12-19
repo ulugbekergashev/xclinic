@@ -1,0 +1,14 @@
+-- Kategoriya bo'yicha shifokor foizi (2026-12-19, klinika so'rovi:
+-- «stomatologiyaning ichidagi bo'limlari bor — terapiya, jarrohlik,
+-- ortodontiya… — o'shalarga ham alohida foiz kerak»).
+--
+-- Bo'lim ichidagi «kichik bo'lim» — bu prayslistdagi xizmat KATEGORIYASI
+-- (Sozlamalar → Xizmatlar → Kategoriyalar). Stavka endi kategoriyaga ham
+-- yoziladi: serviceId NULL, categoryId bor, departmentId — qaysi bo'lim
+-- ichida. Tanlash tartibi: xizmat → kategoriya → bo'lim → umumiy → kartadagi
+-- foiz (backend/payroll.ts, pickRate).
+--
+-- ON DELETE CASCADE: kategoriya o'chirilsa uning foizi ham o'chadi. Aks
+-- holda qator categoryId siz qolib, bo'lim yoki UMUMIY stavkaga aylanib
+-- ketardi — jimgina boshqa pul.
+ALTER TABLE "DoctorServiceRate" ADD COLUMN "categoryId" TEXT REFERENCES "ServiceCategory"("id") ON DELETE CASCADE;

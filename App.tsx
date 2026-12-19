@@ -1931,7 +1931,10 @@ const sinceDate = (n: number) => formatDateToISO(new Date(Date.now() - n * 86400
         </div>
       </header>
 
-      <main className="min-h-screen flex flex-col lg:pl-rail lg:pt-topbar">
+      {/* Telefonda yuqori qator (h-14 + chiziq + iPhone cheti) main dan
+          TASHQARIDA turadi: `min-h-screen` bilan har sahifa 57px ortiqcha
+          aylanardi va kalendar to'ri sahifa bilan birga siljirdi. */}
+      <main className="min-h-screen max-lg:min-h-[calc(100dvh-3.5rem-1px-env(safe-area-inset-top))] flex flex-col lg:pl-rail lg:pt-topbar">
         <div className="w-full px-4 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-7 flex-1 overflow-x-clip pb-24 lg:pb-10">
           <ErrorBoundary key={location.pathname} section={t(getPageLabelKey(location.pathname, userRole))}>
           {/* `Suspense` — `React.lazy` bilan bo'lingan sahifalar uchun (S5.5).

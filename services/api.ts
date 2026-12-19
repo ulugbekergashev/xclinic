@@ -2344,6 +2344,11 @@ const DEMO_BACKUP_STATUS = {
 /** Tasdiqlangan oylik vedomostlari — sessiya davomida. */
 const DEMO_PAYROLL_RUNS: any[] = [];
 
+/* Shifokor stavkalari (bo'lim, kategoriya, xizmat) — sessiya davomida.
+   Ilgari demo faqat birinchi qatorni kartadagi foizga yozardi va bo'lim
+   foizlari saqlangandan keyin yo'qolardi. */
+let DEMO_DOCTOR_RATES: any[] = [];
+
 /* Oylik hisobi: shifokorning ULUSHI davr ichida to'langan summadan
    foizi bo'yicha. Demoda ham xuddi shu mantiq — raqam o'ylab topilmaydi,
    demo tranzaksiyalaridan sanaladi. */
@@ -5499,21 +5504,27 @@ export const api = {
     },
 
     /* Shifokor ulushi: stavkalar va vedomost (reliz 5).
-       Stavka tanlash tartibi serverda: xizmat > bo'lim > umumiy > Doctor.percentage. */
+       Stavka tanlash tartibi serverda: xizmat > kategoriya > bo'lim > umumiy > Doctor.percentage. */
     payroll: {
         rates: (doctorId?: string) => {
             if (isDemoMode()) return demoRead<any[]>(
-                DEMO_DOCTORS.filter(d => !doctorId || d.id === doctorId)
-                    .map(d => ({ id: `demo-rate-${d.id}`, doctorId: d.id, serviceId: null, departmentId: null, percent: d.percentage || 0, role: 'Asosiy' }))
+                DEMO_DOCTOR_RATES.filter(r => !doctorId || r.doctorId === doctorId)
             );
             return fetchJson<any[]>(`/doctor-rates${doctorId ? `?doctorId=${doctorId}` : ''}`);
         },
         /** Shifokorning BARCHA stavkalarini almashtiradi (qo'shmaydi) */
-        saveRates: (doctorId: string, rates: { serviceId?: number | null; departmentId?: string | null; percent: number; role?: string }[]) => {
+        saveRates: (doctorId: string, rates: { serviceId?: number | null; categoryId?: string | null; departmentId?: string | null; percent: number; role?: string }[]) => {
             if (isDemoMode()) {
-                const d = DEMO_DOCTORS.find(x => x.id === doctorId);
-                if (d && rates[0]) d.percentage = rates[0].percent;
-                return demoRead<any[]>(rates as any[]);
+                const bad = rates.find(r => !(r.percent >= 0 && r.percent <= 100));
+                if (bad) return Promise.reject(new Error(`Foiz 0 dan 100 gacha bo'lishi kerak (${bad.percent})`));
+                const mine = rates.map((r, i) => ({
+                    id: `demo-rate-${doctorId}-${i}`, doctorId,
+                    serviceId: r.serviceId ?? null, categoryId: r.categoryId ?? null,
+                    departmentId: r.departmentId ?? null, percent: r.percent,
+                    role: r.role === 'Assistant' ? 'Assistant' : 'Doctor',
+                }));
+                DEMO_DOCTOR_RATES = [...DEMO_DOCTOR_RATES.filter(r => r.doctorId !== doctorId), ...mine];
+                return demoWrote<any[]>(mine);
             }
             return fetchJson<any[]>(`/doctor-rates/${doctorId}`, { method: 'PUT', body: JSON.stringify({ rates }) });
         },

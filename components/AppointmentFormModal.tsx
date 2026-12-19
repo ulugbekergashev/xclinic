@@ -187,17 +187,22 @@ export const AppointmentFormModal: React.FC<Props> = ({
                                 onChange={(val) => setForm(f => ({ ...f, patientId: val }))}
                             />
                         </div>
+                        {/* Oddiy tugma: `Button` ning `px-5` i 40px kenglikni
+                            to'liq yeb, «+» belgisi ko'rinmay qolardi (bo'sh
+                            katak). Balandligi yonidagi maydon bilan bir xil. */}
                         {!isEdit && onAddPatientClick && (
-                            <Button type="button" variant="secondary"
-                                className="mb-1 p-2 h-10 w-10 flex items-center justify-center"
-                                onClick={onAddPatientClick} title={t('patients.modal.addTitle')}>
-                                <Plus className="w-4 h-4" />
-                            </Button>
+                            <button type="button"
+                                className="shrink-0 h-11 w-11 grid place-items-center rounded-xl border border-line bg-surface text-ink hover:bg-elevated transition-colors"
+                                onClick={onAddPatientClick} title={t('patients.modal.addTitle')}
+                                aria-label={t('patients.modal.addTitle')}>
+                                <Plus className="w-5 h-5" />
+                            </button>
                         )}
                     </div>
                 )}
 
                 <DoctorPicker
+                    look="field"
                     label={t('calendar.doctor')}
                     doctors={doctors}
                     value={form.doctorId}
@@ -240,9 +245,9 @@ export const AppointmentFormModal: React.FC<Props> = ({
                 </div>
 
                 <div>
-                    <label className="block text-sm font-medium text-muted mb-1">{t('calendar.notes')}</label>
-                    <textarea
-                        className="w-full rounded-md border border-line bg-transparent px-3 py-2 text-sm h-20"
+                    <label htmlFor="appt-notes" className="block text-xs font-semibold text-muted mb-1.5">{t('calendar.notes')}</label>
+                    <textarea id="appt-notes"
+                        className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-ink h-20 outline-none focus:border-primary-500/50 focus:ring-4 focus:ring-primary-500/10"
                         value={form.notes}
                         onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
                     />

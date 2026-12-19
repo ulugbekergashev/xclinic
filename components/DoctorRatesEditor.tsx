@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Plus, X, Check, Loader2 } from 'lucide-react';
 import { api } from '../services/api';
-import { Department, Service } from '../types';
+import { Department, Service, ServiceCategory } from '../types';
 
 import { useLanguage } from '../context/LanguageContext';
 /* ─────────────────────────────────────────────────────────────────────────────
@@ -14,9 +14,9 @@ import { useLanguage } from '../context/LanguageContext';
 
    Endi u xodim kartasining ichida: kim ochilgan bo'lsa, stavka o'shaniki.
 
-   Qoida o'zgarmadi — stavka ANIQROQDAN umumiyga qarab tanlanadi:
-   xizmat → bo'lim → umumiy stavka → kartadagi foiz (`backend/payroll.ts`,
-   `pickRate`). Jadval bo'sh bo'lsa hisob avvalgidek ishlaydi.
+   Qoida — stavka ANIQROQDAN umumiyga qarab tanlanadi: xizmat → kategoriya →
+   bo'lim → umumiy stavka → kartadagi foiz (`backend/payroll.ts`, `pickRate`).
+   Jadval bo'sh bo'lsa hisob avvalgidek ishlaydi.
    ───────────────────────────────────────────────────────────────────────────── */
 
 const inputCls = 'h-10 rounded-lg border border-line bg-transparent px-3 text-sm focus:ring-2 focus:ring-primary-500 outline-none';
@@ -31,7 +31,7 @@ interface Props {
     addToast?: (type: 'success' | 'error' | 'info', msg: string) => void;
 }
 
-type Row = { serviceId: string; departmentId: string; percent: string; role: string };
+type Row = { serviceId: string; categoryId: string; departmentId: string; percent: string; role: string };
 
 export const DoctorRatesEditor: React.FC<Props> = ({
     doctorId, fallbackPercent, departments = [], services: servicesProp, clinicId, addToast,
@@ -39,6 +39,7 @@ export const DoctorRatesEditor: React.FC<Props> = ({
     const { t } = useLanguage();
     const [rows, setRows] = useState<Row[]>([]);
     const [services, setServices] = useState<Service[]>(servicesProp || []);
+    const [categories, setCategories] = useState<ServiceCategory[]>([]);
     const [loading, setLoading] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
@@ -50,6 +51,7 @@ export const DoctorRatesEditor: React.FC<Props> = ({
             const list = await api.payroll.rates(id);
             setRows(list.map((r: any) => ({
                 serviceId: r.serviceId != null ? String(r.serviceId) : '',
+                categoryId: r.categoryId || '',
                 departmentId: r.departmentId || '',
                 percent: String(r.percent),
                 role: r.role || 'Doctor',
@@ -67,11 +69,18 @@ export const DoctorRatesEditor: React.FC<Props> = ({
         api.services.getAll(clinicId).then(setServices).catch(() => setServices([]));
     }, [services.length, clinicId]);
 
+    /* Kategoriya nomlari — bo'lim ichidagi qatorlar uchun */
+    useEffect(() => {
+        if (!clinicId) return;
+        api.categories.getAll(clinicId).then(setCategories).catch(() => setCategories([]));
+    }, [clinicId]);
+
     const save = async () => {
         setBusy(true); setError('');
         try {
             await api.payroll.saveRates(doctorId, rows.map(r => ({
                 serviceId: r.serviceId ? Number(r.serviceId) : null,
+                categoryId: r.categoryId || null,
                 departmentId: r.departmentId || null,
                 percent: Number(r.percent) || 0,
                 role: r.role,
@@ -88,16 +97,45 @@ export const DoctorRatesEditor: React.FC<Props> = ({
        terish kerak edi va klinika bu imkoniyatni topa olmadi. Qator —
        o'sha `DoctorServiceRate` (xizmatsiz, bo'limli, shifokor roli);
        katak bo'shatilsa qator o'chadi va umumiy foiz ishlaydi. */
-    const isDeptRow = (r: Row) => !r.serviceId && !!r.departmentId && r.role === 'Doctor';
+    const isDeptRow = (r: Row) => !r.serviceId && !r.categoryId && !!r.departmentId && r.role === 'Doctor';
     const activeDepts = departments.filter(d => d.isActive);
-    const deptPercent = (depId: string) => rows.find(r => isDeptRow(r) && r.departmentId === depId)?.percent ?? '';
-    const setDeptPercent = (depId: string, value: string) => setRows(rs => {
-        const idx = rs.findIndex(r => isDeptRow(r) && r.departmentId === depId);
-        if (value === '') return rs.filter((_, j) => j !== idx);
+
+    /* KATEGORIYA FOIZI — bo'lim ichidagi kichik bo'limlar (klinika so'rovi
+       2026-12-19: «stomatologiyaning ichida terapiya, jarrohlik… — har
+       biriga foiz»). Kategoriya — prayslistdagi toifa; bo'lim ostida shu
+       bo'lim xizmatlarida uchraydigan toifalar chiqadi. Qator —
+       xizmatsiz, kategoriyali, bo'limli `DoctorServiceRate`. */
+    const isCatRow = (r: Row) => !r.serviceId && !!r.categoryId && r.role === 'Doctor';
+    const sameSlot = (r: Row, depId: string, catId: string) =>
+        catId ? isCatRow(r) && r.categoryId === catId && r.departmentId === depId
+              : isDeptRow(r) && r.departmentId === depId;
+    const slotPercent = (depId: string, catId = '') => rows.find(r => sameSlot(r, depId, catId))?.percent ?? '';
+    const setSlotPercent = (depId: string, catId: string, value: string) => setRows(rs => {
+        const idx = rs.findIndex(r => sameSlot(r, depId, catId));
+        if (value === '') return idx >= 0 ? rs.filter((_, j) => j !== idx) : rs;
         if (idx >= 0) return rs.map((r, j) => j === idx ? { ...r, percent: value } : r);
-        return [...rs, { serviceId: '', departmentId: depId, percent: value, role: 'Doctor' }];
+        return [...rs, { serviceId: '', categoryId: catId, departmentId: depId, percent: value, role: 'Doctor' }];
     });
-    const extraRows = rows.map((r, i) => ({ r, i })).filter(({ r }) => !isDeptRow(r));
+    const catName = (id: string) => categories.find(c => c.id === id)?.name
+        || services.find(s => s.categoryId === id)?.category?.name || '';
+    /* Bo'limda BITTA kategoriya bo'lsa va hamma xizmati o'shanda bo'lsa,
+       kategoriya qatori bo'lim qatorining takrori («Kardiologiya» ostida
+       «Kardiologiya») — ko'rsatilmaydi. Kategoriyasiz xizmati bor bo'lsa
+       ko'rsatiladi: u holda ikki foiz haqiqatan farq qilishi mumkin.
+       Yashirilgan bo'lsa ham saqlangan qator o'chmaydi. */
+    const deptCategories = (depId: string) => {
+        const own = services.filter(s => s.departmentId === depId);
+        const ids = new Set(own.filter(s => s.categoryId).map(s => s.categoryId as string));
+        const list = [...ids].map(id => ({ id, name: catName(id) })).filter(c => c.name)
+            .sort((a, b) => a.name.localeCompare(b.name));
+        const hasPlain = own.some(s => !s.categoryId);
+        const keepSaved = (id: string) => slotPercent(depId, id) !== '';
+        return list.length >= 2 || hasPlain ? list : list.filter(c => keepSaved(c.id));
+    };
+    /* Kategoriya qatorlari «Alohida xizmatlar» ro'yxatida ko'rinmaydi — ular
+       bo'lim ostida. Assistent kategoriyasi (faqat API dan) ham shu yerda
+       yashiringan holda saqlanib qoladi. */
+    const extraRows = rows.map((r, i) => ({ r, i })).filter(({ r }) => !isDeptRow(r) && !r.categoryId);
     /* Bo'sh bo'lim katagida ko'rinadigan foiz — hisob AYNAN shuni oladi:
        umumiy stavka qatori bo'lsa o'sha, bo'lmasa kartadagi foiz. */
     const generalRow = rows.find(r => !r.serviceId && !r.departmentId && r.role === 'Doctor' && r.percent !== '');
@@ -114,21 +152,29 @@ export const DoctorRatesEditor: React.FC<Props> = ({
                         {t('doctorrateseditor.deptHint')} ({deptFallback}%).
                     </p>
                     <div className="rounded-lg border border-line divide-y divide-line">
-                        {activeDepts.map(d => (
-                            <label key={d.id} className="flex items-center gap-3 px-3 py-2">
-                                <span className="flex-1 min-w-0 truncate text-sm text-ink">{d.name}</span>
-                                <span className="relative w-24 shrink-0">
-                                    <input type="number" min={0} max={100} inputMode="decimal"
-                                        aria-label={`${d.name} — %`}
-                                        value={deptPercent(d.id)}
-                                        placeholder={deptFallback}
-                                        onChange={e => setDeptPercent(d.id, e.target.value)}
-                                        className={inputCls + ' w-full text-right pr-7'} />
-                                    <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-sm text-faint">%</span>
-                                </span>
-                            </label>
-                        ))}
+                        {activeDepts.map(d => {
+                            const own = slotPercent(d.id);
+                            const cats = deptCategories(d.id);
+                            return (
+                                <div key={d.id}>
+                                    <PercentRow label={d.name} value={own} placeholder={deptFallback}
+                                        onChange={v => setSlotPercent(d.id, '', v)} />
+                                    {cats.length > 0 && (
+                                        <div data-testid="rate-categories" className="pb-1.5">
+                                            {cats.map(c => (
+                                                <PercentRow key={c.id} sub label={c.name}
+                                                    ariaLabel={`${d.name} · ${c.name} — %`}
+                                                    value={slotPercent(d.id, c.id)}
+                                                    placeholder={own !== '' ? own : deptFallback}
+                                                    onChange={v => setSlotPercent(d.id, c.id, v)} />
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })}
                     </div>
+                    <p className="text-xs text-faint mt-1.5">{t('doctorrateseditor.catHint')}</p>
                 </div>
             )}
 
@@ -191,7 +237,7 @@ export const DoctorRatesEditor: React.FC<Props> = ({
 
             <div className="flex items-center gap-2 pt-1">
                 <button type="button"
-                    onClick={() => setRows(rs => [...rs, { serviceId: '', departmentId: '', percent: '', role: 'Doctor' }])}
+                    onClick={() => setRows(rs => [...rs, { serviceId: '', categoryId: '', departmentId: '', percent: '', role: 'Doctor' }])}
                     className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium border border-line rounded-lg hover:bg-elevated">
                     <Plus className="w-4 h-4" /> {t('doctorrateseditor.qator_qoshish')}
                 </button>
@@ -204,3 +250,23 @@ export const DoctorRatesEditor: React.FC<Props> = ({
         </div>
     );
 };
+
+/** Bitta foiz katagi: bo'lim qatori yoki uning ostidagi kategoriya (`sub`) */
+const PercentRow: React.FC<{
+    label: string; value: string; placeholder: string; onChange: (v: string) => void;
+    sub?: boolean; ariaLabel?: string;
+}> = ({ label, value, placeholder, onChange, sub, ariaLabel }) => (
+    <label className={`flex items-center gap-3 px-3 ${sub ? 'py-1 pl-7' : 'py-2'}`}>
+        <span className={`flex-1 min-w-0 truncate ${sub ? 'text-[13px] text-muted' : 'text-sm text-ink'}`}>
+            {sub && <span aria-hidden className="text-faint mr-1.5">└</span>}{label}
+        </span>
+        <span className={`relative shrink-0 ${sub ? 'w-20' : 'w-24'}`}>
+            <input type="number" min={0} max={100} inputMode="decimal"
+                aria-label={ariaLabel || `${label} — %`}
+                value={value} placeholder={placeholder}
+                onChange={e => onChange(e.target.value)}
+                className={inputCls + ` w-full text-right pr-7 ${sub ? 'h-9' : ''}`} />
+            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-sm text-faint">%</span>
+        </span>
+    </label>
+);

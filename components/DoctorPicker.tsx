@@ -43,6 +43,10 @@ export interface DoctorPickerProps {
     disabled?: boolean;
     className?: string;
     id?: string;
+    /** `field` — umumiy `Select` (Common.tsx) ko'rinishida: shu uslubdagi
+     *  formalarda (Kalendar → Yangi qabul) yorliq va maydon boshqalardan
+     *  farq qilmasin. Sukut bo'yicha — eski ixcham ko'rinish. */
+    look?: 'compact' | 'field';
 }
 
 /* Filtr qoidasi `utils/doctorDepartments.ts` da — React'siz sinov uchun. */
@@ -50,8 +54,9 @@ export { pickableDoctors, worksInDepartment, doctorDepartmentIds };
 
 export const DoctorPicker: React.FC<DoctorPickerProps> = ({
     doctors, value, onChange, label, departmentId, emptyLabel,
-    required, disabled, className = '', id,
+    required, disabled, className = '', id, look = 'compact',
 }) => {
+    const field = look === 'field';
     const { t } = useLanguage();
     const autoId = React.useId();
     const selectId = id || autoId;
@@ -69,17 +74,20 @@ export const DoctorPicker: React.FC<DoctorPickerProps> = ({
         <div className={className}>
             {label && (
                 <label htmlFor={selectId}
-                    className="block text-sm font-medium text-muted mb-1">
+                    className={field ? 'block text-xs font-semibold text-muted mb-1.5' : 'block text-sm font-medium text-muted mb-1'}>
                     {label}
                 </label>
             )}
+            <div className="relative">
             <select
                 id={selectId}
                 value={value}
                 required={required}
                 disabled={disabled}
                 onChange={e => onChange(e.target.value)}
-                className="w-full h-10 rounded-lg border border-line bg-transparent px-3 text-sm focus:ring-2 focus:ring-primary-500 outline-none disabled:opacity-60"
+                className={field
+                    ? 'w-full h-11 rounded-xl border border-line bg-elevated px-3.5 pr-9 text-sm text-ink outline-none appearance-none focus:border-primary-500/50 focus:ring-4 focus:ring-primary-500/10 disabled:opacity-60'
+                    : 'w-full h-10 rounded-lg border border-line bg-transparent px-3 text-sm focus:ring-2 focus:ring-primary-500 outline-none disabled:opacity-60'}
             >
                 {(emptyLabel || !value) && (
                     <option value="">{emptyLabel || t('doctorpicker.tanlang')}</option>
@@ -92,6 +100,12 @@ export const DoctorPicker: React.FC<DoctorPickerProps> = ({
                     </option>
                 ))}
             </select>
+            {field && (
+                <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3 text-faint">
+                    <svg className="h-4 w-4 fill-current" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z" /></svg>
+                </span>
+            )}
+            </div>
             {staleWarning && (
                 <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1">
                     {t('doctorpicker.bu_shifokor_hozir_faol')}

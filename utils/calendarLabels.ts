@@ -25,6 +25,17 @@ export function dayLabel(d: Date, lang: CalLang): string {
     return `${d.getDate()}-${UZ_MONTHS[d.getMonth()].toLowerCase()}, ${UZ_DAYS[d.getDay()]}`;
 }
 
+/** Telefon sarlavhasi uchun ikki qism: [«4-oktabr», «yakshanba»] /
+ *  [«4 октября», «воскресенье»]. Bir qatorda «chorshanba» 360px ekranga
+ *  sig'masdi va «23-dekabr, …» bo'lib kesilardi. */
+export function dayLabelParts(d: Date, lang: CalLang): [string, string] {
+    if (lang === 'ru') {
+        return [d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' }),
+            d.toLocaleDateString('ru-RU', { weekday: 'long' })];
+    }
+    return [`${d.getDate()}-${UZ_MONTHS[d.getMonth()].toLowerCase()}`, UZ_DAYS[d.getDay()]];
+}
+
 /** «28-sentabr – 4-oktabr» / «28 сентября – 4 октября»; bir oy ichida — «5 – 11-oktabr» */
 export function weekLabel(from: Date, to: Date, lang: CalLang): string {
     const same = from.getMonth() === to.getMonth();

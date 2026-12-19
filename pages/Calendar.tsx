@@ -20,7 +20,7 @@ import { permsFor } from '../utils/accessControl';
 import { useLanguage, fill } from '../context/LanguageContext';
 import { CalendarMonth } from '../components/CalendarMonth';
 import { useMedia } from '../hooks/useMedia';
-import { monthLabel, dayLabel, weekLabel } from '../utils/calendarLabels';
+import { monthLabel, dayLabel, dayLabelParts, weekLabel } from '../utils/calendarLabels';
 import { gridHours, isClosedAppt, layoutLanes, startMinutes } from '../utils/calendarLayout';
 
 interface CalendarProps {
@@ -54,6 +54,9 @@ const HOUR_MAX_PX = 96;
 /** Hafta ko'rinishida bir vaqtda chiziladigan eng ko'p yozuv (qolgani «+N») */
 const WEEK_LANES = 1;
 const VIEW_KEY = 'xclinic_cal_view';
+/** «Hozir» yorlig'i soat yozuvidan shuncha px yaqin bo'lsa, soat yozuvi
+ *  yashiriladi (yorliq 16px, soat yozuvi ~14px baland) */
+const NOW_LABEL_CLEAR_PX = 15;
 const PHONE_QUERY = '(max-width: 767px)';
 
 /** `YYYY-MM-DD` → MAHALLIY yarim tun. `new Date('2026-09-04')` UTC yarim
@@ -503,15 +506,28 @@ export const Calendar: React.FC<CalendarProps> = ({
   const liveInView = inView.filter(a => !isClosedAppt(a)).length;
   const headCell = 'h-14 border-r border-line-soft last:border-r-0';
 
+  /* TELEFONDA BALANDLIK (2026-12-19, klinika: «telefondagi kalendar joyida
+     emas»). Kompyuter formulasi (100vh − 8.5rem, kamida 520px) telefonda
+     yuqori qator (56px), pastki menyu (64px) va iPhone chetlarini
+     hisoblamasdi: to'r pastki menyu ostiga kirib, SAHIFA ham, to'r ham
+     alohida aylanardi. Endi telefonda kalendar ekranga aynan sig'adi va
+     faqat to'r aylanadi. 10.5rem + 1px = yuqori qator 3.5 (+ chizig'i) +
+     yuqori chekka 1 + pastki joy 6 (`App.tsx`, `pb-24`). Planshetda
+     (640–1023px) pastki menyu ham bor, yuqori chekka esa 1.5rem — 11rem. */
   return (
-    <div className="h-[calc(100vh-8.5rem)] min-h-[520px] flex flex-col gap-3 animate-fade-in">
+    <div className="h-[calc(100vh-8.5rem)] min-h-[520px] max-sm:h-[calc(100dvh-10.5rem-1px-env(safe-area-inset-top)-env(safe-area-inset-bottom))] sm:max-lg:h-[calc(100dvh-11rem-1px-env(safe-area-inset-top)-env(safe-area-inset-bottom))] max-lg:min-h-[340px] flex flex-col gap-3 max-md:gap-2.5 animate-fade-in">
 
       {/* ─── ASBOBLAR QATORI ─────────────────────────────────────────────
           Sahifa nomi chap menyuda belgilangan — bu yerda katta sarlavha
           o'rniga SANA turadi: kalendarda «qaysi kun?» savoli muhimroq. */}
+      {/* Telefonda: 1-qator — «Bugun» va sana (sig'masa sana qisqaradi,
+          qatorga bo'linmaydi), 2-qator — So'rovlar va «Yangi qabul» butun
+          kenglikda. Ilgari 390px ekranda bu uch qatorga tarqalib, kalendar
+          joyining uchdan birini olardi. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex items-center gap-x-3 min-w-0 max-md:w-full max-md:gap-x-1.5">
         <button type="button" onClick={() => setCurrentDate(new Date())}
-          className={`h-9 px-3.5 rounded-xl border text-[13px] font-semibold transition-colors ${showsToday
+          className={`shrink-0 h-9 px-3.5 max-md:px-3 rounded-xl border text-[13px] font-semibold transition-colors ${showsToday
             ? 'border-line bg-surface text-muted hover:text-ink hover:bg-elevated'
             : 'border-primary-500/40 bg-primary-500/10 text-primary-700 dark:text-primary-300 hover:bg-primary-500/15'}`}>
           {t('ui.bugun')}
@@ -519,18 +535,26 @@ export const Calendar: React.FC<CalendarProps> = ({
         <h1 className="sr-only">{t('calendar.title')}</h1>
         <div className="flex items-center gap-0.5 min-w-0">
           <button aria-label={t('calendar.oldingi')} onClick={() => shift(-1)}
-            className="w-9 h-9 flex items-center justify-center rounded-xl text-muted hover:text-ink hover:bg-elevated transition-colors">
+            className="shrink-0 w-9 h-9 max-md:w-8 flex items-center justify-center rounded-xl text-muted hover:text-ink hover:bg-elevated transition-colors">
             <ChevronLeft className="w-5 h-5" />
           </button>
           <button aria-label={t('calendar.keyingi')} onClick={() => shift(1)}
-            className="w-9 h-9 flex items-center justify-center rounded-xl text-muted hover:text-ink hover:bg-elevated transition-colors">
+            className="shrink-0 w-9 h-9 max-md:w-8 flex items-center justify-center rounded-xl text-muted hover:text-ink hover:bg-elevated transition-colors">
             <ChevronRight className="w-5 h-5" />
           </button>
           {/* SANANI BOSIB ISTALGAN KUNGA O'TISH (alohida oy kalendari
               o'rniga — u haftani ekrandan siqib chiqarardi). */}
           <button type="button" onClick={openDatePicker} title={t('cal.pickDate')}
-            className="relative ml-1 inline-flex items-center gap-1.5 h-9 px-2 rounded-xl text-xl font-semibold text-ink hover:bg-elevated transition-colors min-w-0">
-            <span className="truncate">{headerLabel}</span>
+            className="relative ml-1 max-md:ml-0 inline-flex items-center gap-1.5 max-md:gap-1 h-9 px-2 max-md:px-1.5 rounded-xl text-xl max-md:text-[17px] font-semibold text-ink hover:bg-elevated transition-colors min-w-0">
+            {phoneCal && view === 'day' ? (() => {
+              const [main, sub] = dayLabelParts(displayDays[0], language);
+              return (
+                <span className="min-w-0 flex flex-col items-start leading-tight text-left">
+                  <span className="truncate max-w-full">{main}</span>
+                  <span className="truncate max-w-full text-[12px] font-medium text-muted">{sub}</span>
+                </span>
+              );
+            })() : <span className="truncate">{headerLabel}</span>}
             <ChevronDown className="w-4 h-4 text-faint shrink-0" />
             <input ref={dateInputRef} type="date" tabIndex={-1} aria-label={t('cal.pickDate')}
               value={formatDateToISO(currentDate)}
@@ -538,8 +562,9 @@ export const Calendar: React.FC<CalendarProps> = ({
               className="absolute inset-0 opacity-0 pointer-events-none" />
           </button>
         </div>
+        </div>
 
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-2 max-md:w-full max-md:ml-0">
           {/* Saytdan/botdan kelgan so'rovlar — kichik tugma, bosilsa ro'yxat
               ochiladi; so'rov bo'lmasa tugma ham chiqmaydi (0046) */}
           {!isDoctor && <BookingRequests appointments={effectiveAppointments} />}
@@ -553,7 +578,7 @@ export const Calendar: React.FC<CalendarProps> = ({
           </div>
           {/* Argumentsiz: `onClick` ga to'g'ridan berilsa, React hodisani
               `initialDate` o'rniga uzatardi. */}
-          <Button onClick={() => openAddModal()} className="h-10"><Plus className="w-4 h-4" /> {t('calendar.newAppointment')}</Button>
+          <Button onClick={() => openAddModal()} className="h-10 max-md:flex-1 max-md:min-w-0 max-md:px-3"><Plus className="w-4 h-4" /> {t('calendar.newAppointment')}</Button>
         </div>
       </div>
 
@@ -622,9 +647,12 @@ export const Calendar: React.FC<CalendarProps> = ({
                 <div style={{ ...gridCols, height: bodyHeight }} className="grid relative">
                   {/* Vaqt ustuni: yorliq soat chizig'ining USTIDA */}
                   <div className="relative border-r border-line bg-surface sticky left-0 z-20">
+                    {/* «Hozir» yorlig'i soat yozuvi ustiga tushsa (08:49 va
+                        9:00) — soat yozuvi yashiriladi, ikki matn ustma-ust
+                        o'qilmay qolmasin. */}
                     {HOURS.map((hour, i) => (
                       <div key={hour} style={{ height: hourPx }} className="relative">
-                        <span className={`absolute right-2 text-[11px] text-faint tabular-nums ${i === 0 ? 'top-1' : '-top-2'}`}>{hour}:00</span>
+                        <span className={`absolute right-2 text-[11px] text-faint tabular-nums ${i === 0 ? 'top-1' : '-top-2'} ${showNow && Math.abs(topFor(nowMin) - topFor(hour * 60)) < NOW_LABEL_CLEAR_PX ? 'invisible' : ''}`}>{hour}:00</span>
                       </div>
                     ))}
                     {showNow && (
