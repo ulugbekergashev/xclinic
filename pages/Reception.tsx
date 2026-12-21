@@ -1566,8 +1566,8 @@ export const Reception: React.FC<Props> = ({
             «abcdefg!!!» telefonli va ikkinchi nusxa kartalar
             tushardi.
 
-            `compact` — avval faqat familiya, ism va telefon
-            ko'rinadi; qolgani tugma bilan ochiladi. */}
+            Avval faqat familiya, ism va telefon ko'rinadi; qolgani
+            tugma bilan ochiladi. */}
         <PatientFormModal
             isOpen={showNewPatient}
             onClose={() => setShowNewPatient(false)}
@@ -1575,7 +1575,6 @@ export const Reception: React.FC<Props> = ({
             doctors={doctors}
             userRole={userRole}
             doctorId={myDoctorId}
-            compact
             onSaved={(p) => {
                 onPatientAdded(p);
                 /* Takrordan mavjud bemor tanlansa ham shu yerga

@@ -27,7 +27,6 @@ test('kassir xizmat tanlab, protseduradan oldin to\'lovni qabul qiladi', async (
     await page.locator('input[name="lastName"]').fill(surname);
     await page.locator('input[name="firstName"]').fill('Sinov');
     await page.locator('input[name="phone"]').fill(`+99890${n.slice(0, 7)}`);
-    await page.locator('input[name="dob"]').fill('1990-01-10');
     await page.getByRole('button', { name: /^Saqlash$/ }).click();
     await page.waitForTimeout(2500);
 

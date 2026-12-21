@@ -23,7 +23,7 @@ import { som } from './money';
 import { tashkentDateStr } from './tashkentTime';
 import { logAccess } from './compliance';
 import { touchLastVisit, recomputeLastVisit } from './patientVisits';
-import { ageFromDob, pickReference, flagFor, loadLabResultView, staffKey } from './labResultView';
+import { ageFromDob, referenceFor, flagFor, loadLabResultView, ensureLabParameters, staffKey } from './labResultView';
 import { autoSendLabResult } from './patientDocSend';
 import { ticketOf, withTickets, roomBoardRows } from './roomQueue';
 import { checkLateEntry, isCalendarDate, lateCheckInTime } from './lateEntry';
@@ -51,7 +51,7 @@ function removeUploadedFile(url: string | null | undefined, uploadsDir: string) 
 // Sana Toshkent bo'yicha — navbat raqami va koyka haqi shu sanaga bog'lanadi
 const nowDate = () => tashkentDateStr();
 
-/* ageFromDob, pickReference, flagFor — ./labResultView da (PDF ham o'qiydi) */
+/* ageFromDob, referenceFor, flagFor — ./labResultView da (PDF ham o'qiydi) */
 
 export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
     const { prisma, authenticateToken: auth, getScopedClinicId, upload, uploadsDir } = deps;
@@ -959,9 +959,9 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
                     })),
                 },
             },
-            include: { parameters: true },
         });
-        res.json(test);
+        await ensureLabParameters(prisma, [test.id]);
+        res.json(await prisma.labTest.findUnique({ where: { id: test.id }, include: { parameters: { orderBy: { sortOrder: 'asc' } } } }));
     });
 
     route('put', '/api/lab-tests/:id', async (req, res, clinicId) => {
@@ -994,6 +994,7 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
                     await prisma.labTestParameter.create({ data: { ...data, testId: req.params.id } });
                 }
             }
+            await ensureLabParameters(prisma, [req.params.id]);
         }
 
         const test = await prisma.labTest.update({
@@ -1028,6 +1029,12 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
 
     /** Yo'llanma + bemorga moslangan normalar bilan to'liq natija */
     route('get', '/api/lab-orders/:id/results', async (req, res, clinicId) => {
+        const own = await prisma.labOrder.findFirst({
+            where: { id: req.params.id, clinicId }, select: { items: { select: { testId: true } } },
+        });
+        if (!own) return res.status(404).json({ error: 'Topilmadi' });
+        // Ko'rsatkichsiz tahlil — natija yoziladigan bitta maydon beriladi
+        await ensureLabParameters(prisma, own.items.map((i: any) => i.testId));
         const view = await loadLabResultView(prisma, req.params.id, clinicId);
         if (!view) return res.status(404).json({ error: 'Topilmadi' });
         res.json(view);
@@ -1083,7 +1090,7 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
 
             // Normani bemorga moslab tanlaymiz (jins/yosh varianti bo'lishi mumkin)
             const siblings = await prisma.labTestParameter.findMany({ where: { testId: param.testId, name: param.name } });
-            const ref = pickReference(siblings, sex, age) || param;
+            const ref = referenceFor(siblings.length ? siblings : [param], sex, age);
 
             const raw = String(r.value ?? '').trim();
             const num = raw === '' ? null : Number(raw.replace(',', '.'));
@@ -1104,7 +1111,8 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
             }
             const data = {
                 value: raw, valueNum,
-                flag: flagFor(valueNum, ref),
+                // Jins/yosh yo'q, norma esa shunga bog'liq — baho qo'yilmaydi
+                flag: ref ? flagFor(valueNum, ref) : '',
                 note: r.note || null,
                 enteredBy: enteredByName,
                 enteredById,

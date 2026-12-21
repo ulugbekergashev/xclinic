@@ -32,7 +32,7 @@ import { permsFor, canSeeFinance, parseAccessControl } from '../utils/accessCont
 
    2026-11-29 — premium o'tish (besh maslahatchi):
      · katta sarlavha va «Laboratoriya liniyasi» kartasi olib tashlandi;
-       qidiruv, holat va «Tashqi yo'llanma» — bitta 40px qatorda;
+       qidiruv, holat va «Bemor qo'shish» — bitta 40px qatorda;
      · jurnal: 100px li kartalar va har birida to'ldirilgan ko'k «Natijalar»
        (sakkiz qatorda sakkizta asosiy tugma) o'rniga zich jadval — qator
        bosiladi, tugma esa yozuv shaklida;
@@ -286,7 +286,7 @@ export const LabOrders: React.FC<Props> = ({
         <div className="space-y-4">
             <h1 className="sr-only">{t('lab.title')}</h1>
 
-            {/* Asboblar: qidiruv (skaner ham shu yerga yozadi) · holat · tashqi yo'llanma */}
+            {/* Asboblar: qidiruv (skaner ham shu yerga yozadi) · holat · bemor qo'shish */}
             <div className="flex flex-wrap items-center gap-2">
                 <div className="relative flex-1 basis-full sm:basis-auto min-w-0 sm:min-w-[240px]">
                     <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-faint" />
@@ -301,11 +301,13 @@ export const LabOrders: React.FC<Props> = ({
                     {FILTER_STATUSES.map(k => <option key={k} value={k}>{t(STATUS[k].key as any)}</option>)}
                 </select>
                 {/* Yo'llanmalar odatda shifokordan keladi (Qabul → Tahlilga yuborish).
-                    Bu tugma faqat to'g'ridan-to'g'ri kelgan bemor uchun. */}
+                    Bu tugma to'g'ridan-to'g'ri kelgan bemor uchun: qidirish ham, yangi
+                    bemor yozish ham shu oynaning o'zida — «Bemorlar» ga o'tish shart emas.
+                    «Tashqi yo'llanma» degan nomni klinika tushunmadi (2026-12-21). */}
                 {canCreate && (
                     <button type="button" onClick={() => setShowNew(true)}
-                        className="inline-flex items-center gap-2 h-10 px-4 border border-line bg-surface text-ink rounded-lg text-sm font-medium hover:bg-elevated">
-                        <Plus className="w-4 h-4" /> {t('laborders.tashqi_yollanma')}
+                        className="inline-flex items-center justify-center gap-2 h-10 px-4 bg-primary-600 hover:bg-primary-700 text-white rounded-lg text-sm font-semibold">
+                        <Plus className="w-4 h-4" /> {t('lab.addPatient')}
                     </button>
                 )}
             </div>
@@ -344,7 +346,7 @@ export const LabOrders: React.FC<Props> = ({
 
             <LabLine orders={labOrders} tests={tests} busy={saving}
                 onCollect={collectSample} onOpen={openResults} onLabel={printLabel} onCall={callSample}
-                verifyRequired={!!currentClinic?.labVerifyRequired} />
+                canEnter={canEnter} verifyRequired={!!currentClinic?.labVerifyRequired} />
 
             {/* ── Jurnal: barcha yo'llanmalar ─────────────────────────────── */}
             <section aria-labelledby="lab-journal-title" className="card overflow-hidden">

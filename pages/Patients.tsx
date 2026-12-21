@@ -87,7 +87,11 @@ export const Patients: React.FC<PatientsProps> = ({
 
   /* Qidiruv SERVERDA: ism, telefon, karta raqami va JSHSHIR bo'yicha.
      Brauzerdagi filtr faqat ism va telefonni bilardi. */
-  const { results: searchResults, active: searchActive } = usePatientSearch(searchTerm);
+  const { results: searchResults, active: searchActive, notFound, error: searchError } = usePatientSearch(searchTerm);
+  /* Server javob berguncha (va xatoda) — yuklangan ro'yxatdan ism/telefon bo'yicha.
+     Ilgari shu oraliqda «topilmadi» + «Bemor qo'shish» chiqib turardi: bazada bor
+     bemor ikkinchi marta yozilib qolishi mumkin edi. */
+  const serverAnswered = searchActive && (notFound || searchResults.length > 0);
 
   /* «Hammasi» va «Yangi» — bosh sahifa bilan bir manba (`/reports/snapshot`). */
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -128,11 +132,11 @@ export const Patients: React.FC<PatientsProps> = ({
   }, []);
 
   const filteredPatients = useMemo(() => {
-    const base = searchActive ? searchResults : patients;
+    const base = serverAnswered ? searchResults : patients;
     const q = searchTerm.trim().toLowerCase();
     return base.filter((p) => {
       /* Qidiruv serverda bajarilgan bo'lsa, bu yerda qayta filtrlash shart emas */
-      const matchesSearch = searchActive || !q ||
+      const matchesSearch = serverAnswered || !q ||
         p.firstName.toLowerCase().includes(q) ||
         p.lastName.toLowerCase().includes(q) ||
         p.phone.includes(q);
@@ -146,7 +150,7 @@ export const Patients: React.FC<PatientsProps> = ({
         (listFilter === 'debtor' && debts.has(p.id));
       return matchesSearch && matchesDoctor && matchesList;
     });
-  }, [patients, searchResults, searchActive, searchTerm, filterDoctor, listFilter, debts, newSince]);
+  }, [patients, searchResults, serverAnswered, searchTerm, filterDoctor, listFilter, debts, newSince]);
 
   const total = snapshot?.patients.total ?? patients.length;
   const counts: Record<ListFilter, number> = {
@@ -169,6 +173,10 @@ export const Patients: React.FC<PatientsProps> = ({
     return doc ? formatFullName(doc) : null;
   };
 
+  /** « · E» / « · A»; jins hali yozilmagan bo'lsa — hech narsa */
+  const genderMark = (g?: string | null) =>
+    g === 'Male' ? ` · ${t('plist.male')}` : g === 'Female' ? ` · ${t('plist.female')}` : '';
+
   const handleExport = () => {
     const headers = ['ID', t('patients.familiya'), t('patients.ism'), t('ui.telefon'), t('patients.tugilgan_sana'), t('patients.modal.gender'), 'Status', t('ui.shifokor_2'), t('patients.oxirgi_tashrif')];
     const rows = filteredPatients.map((p) => [
@@ -177,7 +185,7 @@ export const Patients: React.FC<PatientsProps> = ({
       p.firstName,
       showPatientPhone ? p.phone : maskPhone(p.phone),
       p.dob,
-      p.gender === 'Male' ? t('ui.erkak') : t('ui.ayol'),
+      p.gender === 'Male' ? t('ui.erkak') : p.gender === 'Female' ? t('ui.ayol') : '',
       p.status === 'Active' ? t('ui.faol') : t('patients.filter.archived'),
       doctorNameOf(p) || t('patients.filter.unassigned'),
       p.lastVisit,
@@ -213,7 +221,9 @@ export const Patients: React.FC<PatientsProps> = ({
   const colCount = 5 + (seesMoney ? 1 : 0) + (hasRowMenu ? 1 : 0);
 
   /* Bo'sh ro'yxat — jadvalda ham, telefon kartalarida ham bir xil */
-  const emptyState = (
+  const emptyState = searchActive && !serverAnswered ? (
+    <p role="status" className="text-sm text-muted">{searchError || t('reception.searching')}</p>
+  ) : (
     <>
       <Search className="w-8 h-8 mx-auto mb-3 text-faint" aria-hidden="true" />
       <p className="text-sm text-muted">
@@ -252,7 +262,7 @@ export const Patients: React.FC<PatientsProps> = ({
             autoFocus={!IS_TOUCH}
             aria-label={t('plist.search')}
             placeholder={t('plist.search')}
-            className={`${ctl} w-full pl-10 pr-9`}
+            className={`${ctl} w-full pl-10 pr-9 [&::-webkit-search-cancel-button]:hidden`}
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />
@@ -361,7 +371,7 @@ export const Patients: React.FC<PatientsProps> = ({
                     ? <a href={`tel:${patient.phone.replace(/[^\d+]/g, '')}`} onClick={(e) => e.stopPropagation()}
                         className="text-primary-700 dark:text-primary-300 font-medium">{patient.phone}</a>
                     : <span>{maskPhone(patient.phone)}</span>}
-                  <span className="text-faint">· {age ?? '—'} · {patient.gender === 'Male' ? t('plist.male') : t('plist.female')}</span>
+                  <span className="text-faint">· {age ?? '—'}{genderMark(patient.gender)}</span>
                 </div>
                 <div className="mt-0.5 text-[13px] truncate">
                   {docName
@@ -443,7 +453,7 @@ export const Patients: React.FC<PatientsProps> = ({
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap text-sm text-muted tabular-nums">
                       {age ?? '—'}
-                      <span className="text-faint"> · {patient.gender === 'Male' ? t('plist.male') : t('plist.female')}</span>
+                      <span className="text-faint">{genderMark(patient.gender)}</span>
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap text-sm">
                       {docName

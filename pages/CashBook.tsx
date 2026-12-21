@@ -18,7 +18,7 @@ import {
     EXPENSE_CATEGORY_LABELS, CASH_MOVEMENT_LABELS, VisitCharge, PendingPatient, Department, Service, UserRole,
 } from '../types';
 import { ReceiptModal } from '../components/ReceiptModal';
-import { PaymentFixModal, canFixPayment } from '../components/finance/PaymentFixModal';
+import { PaymentFixModal, canFixPayment, canDeletePayment, deletePayment } from '../components/finance/PaymentFixModal';
 import {
     buildCashBookDay,
     buildCashBookMonth,
@@ -34,6 +34,7 @@ import { exportCashBookDay, exportCashBookMonth } from '../utils/cashbookExport'
 import { PAYMENT_METHODS, EXPENSE_PAYMENT_METHODS, INCOMING_PAYMENT_METHODS, getPaymentMethodLabel } from '../utils/paymentMethods';
 import { formatDateToISO, dayKey } from '../utils/dateUtils';
 import { api } from '../services/api';
+import { toast } from '../services/toast';
 import { permsFor } from '../utils/accessControl';
 
 // Kassada kundalik chiqimlar yoziladi. Oylik va shifokor ulushi ataylab yo'q —
@@ -1009,10 +1010,25 @@ export const CashBook: React.FC<CashBookProps> = ({
     const fixRights = {
         owner: userRole === 'CLINIC_ADMIN',
         canEdit: canEditPayments,
+        canDelete: perms.flag('money', 'payDelete'),
         canTake: perms.flag('money', 'payCreate'),
         me: currentUserName,
     };
     const [fixingTx, setFixingTx] = useState<Transaction | null>(null);
+    const [removingId, setRemovingId] = useState<string | null>(null);
+    /** Qatordagi axlat qutisi — tasdiq so'raladi, keyin «Tuzatish» oynasidagi bilan bir xil yo'l */
+    const removePayment = async (tx: Transaction) => {
+        if (removingId) return;
+        setRemovingId(tx.id);
+        try {
+            if (!(await deletePayment(tx, { dayClosed: fixDayClosed }))) return;
+            toast.success(t('edit.deleted'));
+            onChargesChanged?.();
+            loadHereNow();
+        } catch (e: any) {
+            toast.error(e?.data?.error || e?.message || t('fix.failed'));
+        } finally { setRemovingId(null); }
+    };
     const fixDayClosed = closures.some(c => (c.date || '').split('T')[0] === date && c.isClosed !== false);
 
     /* TO'LOV NAVBATI — faqat bugun. Uch manba, bitta ro'yxat:
@@ -1476,10 +1492,21 @@ export const CashBook: React.FC<CashBookProps> = ({
                                                 const tx = transactions.find(x => x.id === row.id);
                                                 if (!tx || !canFixPayment(tx, fixRights)) return null;
                                                 return (
+                                                    <>
                                                     <button type="button" onClick={() => setFixingTx(tx)}
                                                         className="h-8 px-2.5 rounded-lg text-[13px] font-semibold text-primary-700 dark:text-primary-300 hover:bg-primary-50 dark:hover:bg-primary-900/30">
                                                         {t('fix.button')}
                                                     </button>
+                                                    {/* O'chirish ko'rinib tursin: klinika uni «Tuzatish» ichidan topolmadi
+                                                        (2026-12-21). Telefonda joy tor — u yerda «Tuzatish» ichida. */}
+                                                    {canDeletePayment(tx, fixRights) && (
+                                                        <button type="button" onClick={() => removePayment(tx)} disabled={!!removingId}
+                                                            title={t('edit.delete')} aria-label={`${row.patientName}: ${t('edit.delete')}`}
+                                                            className="hidden sm:inline-grid place-items-center p-1.5 rounded-lg text-faint hover:text-red-600 hover:bg-elevated transition-colors disabled:opacity-40">
+                                                            <Trash2 className="w-4 h-4" />
+                                                        </button>
+                                                    )}
+                                                    </>
                                                 );
                                             })()}
                                             {/* Qaytarish — qator bo'yicha, jurnalga tushadi.
@@ -2222,6 +2249,7 @@ export const CashBook: React.FC<CashBookProps> = ({
             <PaymentFixModal
                 clinic={currentClinic}
                 dayClosed={fixDayClosed}
+                allowDelete={!fixingTx || canDeletePayment(fixingTx, fixRights)}
                 tx={fixingTx}
                 onClose={() => setFixingTx(null)}
                 onChanged={() => { onChargesChanged?.(); loadHereNow(); }}

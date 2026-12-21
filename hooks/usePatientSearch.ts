@@ -32,6 +32,9 @@ export interface PatientSearchResult {
     error: string | null;
     /** Qidiruv faol (kamida 2 belgi kiritilgan) */
     active: boolean;
+    /** Server aynan SHU matnga javob berdi va hech kim topilmadi. Yozish paytida
+     *  va xatoda `false` — «topilmadi» degan soxta xabar chiqmasin. */
+    notFound: boolean;
 }
 
 const MIN_CHARS = 2;
@@ -49,6 +52,7 @@ export function usePatientSearch(term: string, opts?: {
     const [results, setResults] = useState<Patient[]>([]);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [answeredFor, setAnsweredFor] = useState<string | null>(null);
 
     /* Kechikkan javob yangisini bosib ketmasligi kerak: sekin so'rov tez
        so'rovdan keyin kelsa, ro'yxatda ESKI natija qolib ketardi. */
@@ -72,10 +76,12 @@ export function usePatientSearch(term: string, opts?: {
                 const found = await api.patients.search(q);
                 if (seq.current !== mine) return;      // eskirgan javob
                 setResults(found || []);
+                setAnsweredFor(q);
                 setError(null);
             } catch (e: any) {
                 if (seq.current !== mine) return;
                 setResults([]);
+                setAnsweredFor(null);
                 setError(e?.message || t('usepatientsearch.qidirib_bolmadi'));
             } finally {
                 if (seq.current === mine) setLoading(false);
@@ -85,5 +91,5 @@ export function usePatientSearch(term: string, opts?: {
         return () => clearTimeout(timer);
     }, [q, active, delay]);
 
-    return { results, loading, error, active };
+    return { results, loading, error, active, notFound: active && !loading && answeredFor === q && results.length === 0 };
 }

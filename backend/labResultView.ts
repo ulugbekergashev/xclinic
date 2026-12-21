@@ -42,6 +42,52 @@ export function pickReference(params: any[], sex: string | null, age: number | n
     return scored[0].p;
 }
 
+/**
+ * Shu bemor uchun norma — yoki `null`, agar tanlab bo'lmasa.
+ *
+ * Bemor endi faqat ism va telefon bilan yozilishi mumkin (2026-12-21). Norma
+ * jinsga yoki yoshga bog'liq, kartada esa u yo'q bo'lsa, ilgari ro'yxatdagi
+ * BIRINCHI variant (odatda «Erkak») jimgina qo'llanardi: ayolning normal
+ * gemoglobini «past» deb chiqishi mumkin edi. Endi norma taxmin qilinmaydi.
+ */
+export function referenceFor(variants: any[], sex: string | null, age: number | null): any | null {
+    const ref = pickReference(variants, sex, age);
+    if (ref) return ref;
+    const sexMissing = !sex && variants.some(v => v.sex);
+    const ageMissing = age == null && variants.some(v => v.ageMin != null || v.ageMax != null);
+    return sexMissing || ageMissing ? null : variants[0];
+}
+
+/** Hamma variantlar bitta matnda: «Erkak 130–160 · Ayol 120–150» */
+export function allReferencesText(variants: any[]): string | null {
+    const range = (p: any): string => p.refText
+        || (p.refLow != null && p.refHigh != null ? `${p.refLow}–${p.refHigh}`
+            : p.refHigh != null ? `< ${p.refHigh}` : p.refLow != null ? `> ${p.refLow}` : '');
+    const who = (p: any): string => [
+        p.sex === 'Male' ? 'Erkak' : p.sex === 'Female' ? 'Ayol' : '',
+        p.ageMin != null || p.ageMax != null ? `${p.ageMin ?? 0}–${p.ageMax ?? ''} yosh`.replace('– yosh', '+ yosh') : '',
+    ].filter(Boolean).join(' ');
+    return variants.filter(p => range(p)).map(p => `${who(p)} ${range(p)}`.trim()).join(' · ') || null;
+}
+
+/**
+ * Ko'rsatkichsiz tahlilga bitta ko'rsatkich beradi — tahlilning o'z nomi bilan.
+ *
+ * Katalogda ko'rsatkichsiz tahlil yaratish mumkin (nom, kod, narx). Unday
+ * tahlilning natija oynasi BO'SH ochilardi: yozadigan maydon yo'q, yo'llanma esa
+ * «Ishlanmoqda» da abadiy qolib, «Tayyor» ga o'tmasdi (2026-12-21).
+ */
+export async function ensureLabParameters(prisma: any, testIds: string[]): Promise<void> {
+    if (!testIds.length) return;
+    const bare = await prisma.labTest.findMany({
+        where: { id: { in: testIds }, parameters: { none: {} } },
+        select: { id: true, name: true },
+    });
+    for (const test of bare) {
+        await prisma.labTestParameter.create({ data: { testId: test.id, name: test.name, sortOrder: 0 } });
+    }
+}
+
 /** Qiymatni normaga solishtirib bayroq qo'yadi */
 export function flagFor(valueNum: number | null, ref: { refLow: number | null; refHigh: number | null } | null): string {
     if (valueNum == null || !ref) return 'Normal';
@@ -93,14 +139,18 @@ export async function loadLabResultView(prisma: any, orderId: string, clinicId: 
             byName.get(p.name)!.push(p);
         }
         const parameters: LabParamView[] = Array.from(byName.entries()).map(([name, variants]) => {
-            const ref = pickReference(variants, sex, age) || variants[0];
-            const result = item.results.find((r: any) => r.parameterId === ref.id)
+            const ref = referenceFor(variants, sex, age);
+            const base = ref || variants[0];
+            const result = item.results.find((r: any) => r.parameterId === base.id)
                 || item.results.find((r: any) => variants.some((v: any) => v.id === r.parameterId));
             return {
-                parameterId: ref.id, name, unit: ref.unit,
-                refLow: ref.refLow, refHigh: ref.refHigh, refText: ref.refText,
+                parameterId: base.id, name, unit: base.unit,
+                refLow: ref ? ref.refLow : null, refHigh: ref ? ref.refHigh : null,
+                refText: ref ? ref.refText : allReferencesText(variants),
                 value: result?.value ?? '', valueNum: result?.valueNum ?? null,
-                flag: result?.flag ?? null, note: result?.note ?? null,
+                /* Baho bo'sh saqlangan (jins yo'q edi), endi kartada bor — shu yerda hisoblanadi */
+                flag: result ? (result.flag || (ref ? flagFor(result.valueNum, ref) : null)) : null,
+                note: result?.note ?? null,
             };
         });
         return { id: item.id, testId: item.testId, testName: item.testName, status: item.status, price: item.price, parameters };

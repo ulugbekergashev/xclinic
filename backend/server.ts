@@ -2748,8 +2748,8 @@ app.post('/api/patients', authenticateToken, async (req, res) => {
                 dob: checked.value.dob || '',
                 /* `|| 'Male'` OLIB TASHLANDI: standart «Erkak» tufayli
                    «Lola Karimov» lidi bemorga aylantirilganda erkak bo'lib
-                   qolgan edi (audit B-34). Jins endi majburiy va yuqorida
-                   tekshiriladi. */
+                   qolgan edi (audit B-34). Jins kiritilmasa BO'SH saqlanadi va
+                   keyin kartada to'ldiriladi (klinika so'rovi, 2026-12-21). */
                 gender: checked.value.gender,
                 medicalHistory: medicalHistory || '',
                 status: 'Active',

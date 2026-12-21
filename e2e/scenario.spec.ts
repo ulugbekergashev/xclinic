@@ -26,6 +26,8 @@ test('bemor keldi → tashxis → UZI → qarz kassada → yakunlandi', async ({
     await page.locator('input[name="lastName"]').fill(surname);
     await page.locator('input[name="firstName"]').fill('Sinov');
     await page.locator('input[name="phone"]').fill(`+99890${n.slice(0, 7)}`);
+    /* Tug'ilgan sana shart emas — «Qo'shimcha ma'lumot» ostida (2026-12-21) */
+    await page.getByRole('button', { name: /Qo'shimcha ma'lumot/ }).click();
     await page.locator('input[name="dob"]').fill('1980-06-15');
     await page.getByRole('button', { name: /^Saqlash$/ }).click();
     await page.waitForTimeout(2500);

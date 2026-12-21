@@ -85,8 +85,14 @@ async function main() {
     const noGender = await call('POST', '/patients', {
         firstName: 'Lola', lastName: 'Karimova', phone: uniquePhone(), force: true,
     }, token);
-    ok('jinssiz bemor rad etildi (erkak deb taxmin qilinmadi)',
-        noGender.status === 400, `status: ${noGender.status}`);
+    /* 2026-12-21: klinika «ism, familiya, telefon — qolganini keyin» dedi.
+       Endi saqlanadi, lekin jins BO'SH qoladi — «Erkak» deb yozilmaydi. */
+    ok('jinssiz bemor saqlanadi, jinsi bo\'sh (erkak deb taxmin qilinmadi)',
+        noGender.status === 200 && noGender.data?.gender === '', `status: ${noGender.status} jins: ${JSON.stringify(noGender.data?.gender)}`);
+    const wrongGender = await call('POST', '/patients', {
+        firstName: 'Lola', lastName: 'Karimova', gender: 'Boshqa', phone: uniquePhone(), force: true,
+    }, token);
+    ok('noto\'g\'ri jins — baribir 400', wrongGender.status === 400 && !!wrongGender.data?.fields?.gender, `${wrongGender.status}`);
 
     console.log('\n═══ 4. KO\'RSATKICHLAR — FIZIOLOGIK CHEGARA ════════');
     const patientId = good.data?.id;

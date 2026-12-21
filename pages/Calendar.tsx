@@ -744,7 +744,6 @@ export const Calendar: React.FC<CalendarProps> = ({
         doctors={doctors}
         userRole={userRole}
         doctorId={doctorId}
-        compact
         onSaved={() => setIsAddPatientModalOpen(false)}
       />
     </div>

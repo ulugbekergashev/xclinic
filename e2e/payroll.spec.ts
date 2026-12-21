@@ -36,7 +36,8 @@ test.describe('Shifokor ulushi', () => {
         const main = page.locator('main');
         await expect(main).toContainText('Shifokor ulushi');
         await expect(main).toContainText('Hisoblangan');
-        await expect(main).toContainText("To'lanadi");
+        /* Joriy oyda ulush har kuni beriladi (2026-12-16) — ustun nomi shunday */
+        await expect(main).toContainText('Bugun berish mumkin');
     });
 
     test('Davr — OY, va oylar orasida yurish mumkin', async ({ page }) => {

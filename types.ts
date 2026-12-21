@@ -79,7 +79,8 @@ export interface Patient {
   dob: string; // YYYY-MM-DD
   lastVisit: string;
   status: 'Active' | 'Archived';
-  gender: 'Male' | 'Female';
+  /** '' — hali so'ralmagan (tez yozilgan bemor); keyin kartada to'ldiriladi */
+  gender: 'Male' | 'Female' | '';
   medicalHistory: string;
   address?: string;
   clinicId: string;

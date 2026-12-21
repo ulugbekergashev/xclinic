@@ -265,7 +265,8 @@ export interface PatientInput {
 export interface PatientClean {
     firstName: string;
     lastName: string;
-    gender: Gender;
+    /** '' — hali so'ralmagan (keyin kartada to'ldiriladi) */
+    gender: Gender | '';
     phone: string | null;
     dob: string | null;
     pinfl: string | null;
@@ -293,7 +294,12 @@ export function validatePatient(input: PatientInput): Result<PatientClean> & { e
 
     const firstName = pick(validateName(input.firstName, 'Ism'), 'firstName');
     const lastName = pick(validateName(input.lastName, 'Familiya'), 'lastName');
-    const gender = pick(validateGender(input.gender), 'gender');
+    /* JINS IXTIYORIY (2026-12-21, klinika so'rovi: «odam ko'payib ketganda yozib
+       o'tirgani vaqti yo'q — ism, familiya, telefon, qolganini keyin»). Kiritilmasa
+       BO'SH saqlanadi: «Erkak» deb taxmin qilinmaydi (audit B-34). Kiritilgan
+       qiymat esa avvalgidek qat'iy tekshiriladi. */
+    const genderGiven = String(input.gender ?? '').trim() !== '';
+    const gender = genderGiven ? pick(validateGender(input.gender), 'gender') : '';
     const phone = pick(validatePhone(input.phone, false), 'phone');
     const dob = pick(validateDob(input.dob), 'dob');
     const pinfl = pick(validatePinfl(input.pinfl), 'pinfl');
@@ -311,7 +317,7 @@ export function validatePatient(input: PatientInput): Result<PatientClean> & { e
         value: {
             firstName: firstName as string,
             lastName: lastName as string,
-            gender: gender as Gender,
+            gender: gender as Gender | '',
             phone: phone === undefined ? null : phone,
             dob: dob === undefined ? null : dob,
             pinfl: pinfl === undefined ? null : pinfl,

@@ -7,8 +7,9 @@
      3. BEKOR QILISH: chek yo'qoladi, qator yana to'lanmagan, kutilgan naqd
         qaytadi; `cancelLines` bilan qo'lda yozilgan qator ham bekor bo'ladi.
      4. Ikki marta bekor qilish — 404/409, pul ikki marta qaytmaydi.
-     5. Registrator — o'z to'lovini 15 daqiqa ichida tuzatadi; o'tgan kunni
-        bekor qilib bo'lmaydi (NOT_TODAY).
+     5. Registrator — o'z to'lovini 15 daqiqa ichida tuzatadi. O'TGAN KUNNIKINI
+        ega o'chiradi (2026-12-21), registrator — yo'q; qaytarish boshqa kunda
+        bo'lsa — rad.
      6. Bugun qaytarilgan chek: avval so'raydi (NEEDS_REFUND_CONFIRM), tasdiqlansa
         to'lov ham, qaytarish ham o'chadi — kassa va avans to'lovdan oldingi holatda.
         Boshqa chek bilan ham to'langan qator — baribir 409 HAS_REFUND.
@@ -166,6 +167,33 @@ async function main() {
     await pay(c6b, 50000, 'Cash');
     r = await api('POST', `/transactions/${tx6a}/void`, {});
     ok("qaytarib, qayta to'langan qatordagi eski chek — 409 HAS_REFUND", r.status === 409 && r.data?.code === 'HAS_REFUND', `${r.status} ${r.data?.code}`);
+
+    console.log('\n═══ 6b. O\'TGAN KUNNING TO\'LOVI (2026-12-21) ══════════════');
+    const yesterday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent' }).format(new Date(Date.now() - 864e5));
+    const cashOn = async (d: string) => Number((await api('GET', `/cash-register/expected?date=${d}`)).data?.expectedCash ?? NaN);
+    const cP = await newCharge('Kechagi', 80000);
+    const yCash0 = await cashOn(yesterday);
+    const txP = await pay(cP, 80000, 'Cash', recToken);
+    r = await api('PUT', `/transactions/${txP}`, { date: yesterday });
+    ok('chek kechagi sanaga ko\'chirildi', r.status === 200 && r.data?.date === yesterday, `${r.status} ${r.data?.date}`);
+    ok('kechagi kassa +80 000', (await cashOn(yesterday)) - yCash0 === 80000, `${(await cashOn(yesterday)) - yCash0}`);
+    r = await api('POST', `/transactions/${txP}/void`, {}, recToken);
+    ok("registrator kechagini o'chira olmaydi — 403, sababi «o'chirish» haqida",
+        r.status === 403 && /o'chirish/.test(String(r.data?.error)), `${r.status} ${r.data?.error}`);
+    r = await api('POST', `/transactions/${txP}/void`, { reason: 'adashib' });
+    ok("ega kechagi to'lovni o'chiradi — 200", r.status === 200, `${r.status} ${JSON.stringify(r.data).slice(0, 160)}`);
+    ok('kechagi kassa joyiga qaytdi', (await cashOn(yesterday)) === yCash0, `${await cashOn(yesterday)} vs ${yCash0}`);
+    const chP = await charge(cP);
+    ok("xizmat yana to'lanmagan", chP?.status === 'Unpaid' && Math.round(chP?.paidAmount || 0) === 0, JSON.stringify(chP).slice(0, 120));
+    const auditP = (await api('GET', `/cash-audit?date=${yesterday}`)).data || [];
+    ok("jurnalda — o'sha kun ostida, sababi bilan", auditP.some((a: any) => a.action === 'Void' && a.entityId === txP && /adashib/.test(a.summary)));
+    /* Kecha to'landi, bugun qaytarildi — pul haqiqatda chiqib ketgan: o'chirilmaydi */
+    const cQ = await newCharge('Kecha tolandi bugun qaytdi', 50000);
+    const txQ = await pay(cQ, 50000, 'Cash');
+    await api('PUT', `/transactions/${txQ}`, { date: yesterday });
+    await api('POST', `/charges/${cQ}/refund`, { amount: 50000, method: 'Cash', reason: 'sinov' });
+    r = await api('POST', `/transactions/${txQ}/void`, { withRefunds: true });
+    ok('qaytarish boshqa kunda — 409 HAS_REFUND', r.status === 409 && r.data?.code === 'HAS_REFUND', `${r.status} ${r.data?.code}`);
 
     console.log('\n═══ 7. HAMKASBINING CHEKI ══════════════════════════════');
     const rec2User = `fixrec2${tag}`;

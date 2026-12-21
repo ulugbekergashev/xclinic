@@ -33,7 +33,7 @@ import { maskPhone, permsFor } from '../utils/accessControl';
 import { printPatientCard } from '../utils/printPatientCard';
 
 import { ReceiptModal } from '../components/ReceiptModal';
-import { PaymentFixModal, canFixPayment } from '../components/finance/PaymentFixModal';
+import { PaymentFixModal, canFixPayment, canDeletePayment } from '../components/finance/PaymentFixModal';
 
 interface PatientDetailsProps {
    /* IXTIYORIY: komponent uni URL dan ham oladi
@@ -244,6 +244,7 @@ export const PatientDetails: React.FC<PatientDetailsProps> = ({
    const fixRights = {
       owner: userRole === UserRole.CLINIC_ADMIN,
       canEdit: perms.flag('money', 'payEdit') || perms.flag('money', 'payDelete'),
+      canDelete: perms.flag('money', 'payDelete'),
       canTake: perms.flag('money', 'payCreate'),
       me: currentUserName,
    };
@@ -1411,6 +1412,7 @@ export const PatientDetails: React.FC<PatientDetailsProps> = ({
 
          <PaymentFixModal
             clinic={currentClinic}
+            allowDelete={!fixingTx || canDeletePayment(fixingTx, fixRights)}
             tx={fixingTx}
             onClose={() => setFixingTx(null)}
             onChanged={(kind, txId) => {

@@ -197,7 +197,8 @@ export const LabResultsModal: React.FC<Props> = ({
                                                             ref={el => { inputs.current[i] = el; }}
                                                             value={value}
                                                             readOnly={!canEnter}
-                                                            inputMode="decimal"
+                                                            /* Normasi raqam bo'lmagan ko'rsatkich — «manfiy», «topilmadi» */
+                                                            inputMode={p.refLow == null && p.refHigh == null ? 'text' : 'decimal'}
                                                             aria-label={`${item.testName} — ${p.name}`}
                                                             onChange={e => setDraft(d => ({ ...d, [key]: e.target.value }))}
                                                             onKeyDown={e => onKey(e, i)}
@@ -244,9 +245,18 @@ export const LabResultsModal: React.FC<Props> = ({
                             <ShieldCheck className="w-4 h-4" /> {t('lab.verify.action')}
                         </button>
                     )}
+                    {/* Hammasi saqlandi — keyingi qadam bemorga qog'oz berish (2026-12-21) */}
+                    {allSaved && !dirty && !verifyBlocks && (
+                        <button type="button" onClick={onPrint}
+                            className="order-last inline-flex items-center gap-1.5 h-10 px-4 bg-emerald-600 text-white rounded-lg text-sm font-semibold hover:bg-emerald-700">
+                            <Printer className="w-4 h-4" /> {t('lab.printResult')}
+                        </button>
+                    )}
                     {canEnter && (
                         <button type="button" onClick={onSave} disabled={saving}
-                            className="h-10 px-4 bg-primary-600 text-white rounded-lg text-sm font-medium hover:bg-primary-700 disabled:opacity-50">
+                            className={allSaved && !dirty && !verifyBlocks
+                                ? 'h-10 px-4 border border-line bg-surface text-ink rounded-lg text-sm font-medium hover:bg-elevated disabled:opacity-50'
+                                : 'h-10 px-4 bg-primary-600 text-white rounded-lg text-sm font-medium hover:bg-primary-700 disabled:opacity-50'}>
                             {saving ? t('ui.saqlanmoqda_2') : t('laborders.natijalarni_saqlash')}
                         </button>
                     )}

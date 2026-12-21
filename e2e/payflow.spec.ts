@@ -31,7 +31,6 @@ test('to\'lanmagan bemor «Bugun» da ham, kassada ham ko\'rinadi', async ({ pag
     await page.locator('input[name="lastName"]').fill(surname);
     await page.locator('input[name="firstName"]').fill('Sinov');
     await page.locator('input[name="phone"]').fill(`+99890${n.slice(0, 7)}`);
-    await page.locator('input[name="dob"]').fill('1985-03-20');
     await page.getByRole('button', { name: /^Saqlash$/ }).click();
     await page.waitForTimeout(2500);
 

@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Search, X } from 'lucide-react';
 import { LabTest, Patient } from '../../types';
 import { api } from '../../services/api';
-import { useLanguage, tr } from '../../context/LanguageContext';
+import { useLanguage } from '../../context/LanguageContext';
 import { formatFullName, formatNumber } from '../../utils/format';
 import { DoctorPicker } from '../DoctorPicker';
 import { QuickPatient, PatientDraft, EMPTY_DRAFT } from '../payment/QuickPatient';
@@ -15,7 +15,7 @@ import { validatePatient } from '../../shared/validation';
    2026-11-29 (registrator maslahati bo'yicha):
      · bemor ro'yxati `<select>` edi — xotiradagi 500 bemor, qidiruvsiz.
        Endi to'lov oynasidagi bilan BIR XIL qidiruv: serverdan, va yangi
-       bemor shu oynaning o'zida (familiya, ism, jins);
+       bemor shu oynaning o'zida (familiya, ism, telefon);
      · «Ro'yxatdan tanlang» ga qaytarilsa eski ism qolib ketardi va yo'llanma
        kartaga bog'lanmasdan yaratilardi — endi bemor faqat tanlanadi;
      · tahlillar ro'yxati ustida qidiruv (katalog 50+ bo'ladi);
@@ -164,7 +164,7 @@ export const LabNewOrderModal: React.FC<Props> = ({ tests, doctors, defaultDocto
                                         <span className="flex-1 min-w-0">
                                             <span className="block text-sm font-medium text-ink truncate">{x.name}</span>
                                             <span className="block text-xs text-muted">
-                                                {x.code} · {x.sampleType} · {x.turnaroundHours} {tr('visit.hours')}
+                                                {[x.code, x.sampleType].filter(Boolean).join(' · ')}
                                             </span>
                                         </span>
                                         <span className="text-sm tabular-nums text-muted">{formatNumber(x.price)}</span>

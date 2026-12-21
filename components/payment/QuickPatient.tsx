@@ -1,7 +1,7 @@
 import React from 'react';
 import { Search, UserPlus, X } from 'lucide-react';
 import { Patient } from '../../types';
-import { useLanguage } from '../../context/LanguageContext';
+import { useLanguage, fill } from '../../context/LanguageContext';
 import { usePatientSearch } from '../../hooks/usePatientSearch';
 import { formatUzPhone } from '../../shared/validation';
 
@@ -12,8 +12,16 @@ import { formatUzPhone } from '../../shared/validation';
    ukolga kelgan odam uchun yo'l shunday edi: oynani yopish → «Bemorlar» →
    to'liq forma → qaytib kelish → kassa → to'lov. Besh ekran, bitta ukol.
 
-   ENDI shu oynaning o'zida: familiya, ism, jins (telefon ixtiyoriy). Bemor
-   to'lov bilan BIRGA yaratiladi — alohida «saqlash» qadami yo'q.
+   ENDI shu oynaning o'zida: familiya, ism, telefon. Bemor to'lov bilan BIRGA
+   yaratiladi — alohida «saqlash» qadami yo'q. Laboratoriya va Diagnostika
+   oynalari ham shu blokni ishlatadi.
+
+   JINS SHART EMAS (2026-12-21). Klinika: «odam ko'payib ketganda yozib
+   o'tirgani vaqti yo'q — ism, familiya, telefon, qolganini keyin». Bosilmasa
+   bo'sh saqlanadi (taxmin qilinmaydi), keyin kartada to'ldiriladi.
+
+   QIDIRUV TOPMASA — yozilgan ism yoki raqam bilan «yangi bemor» shu joyning
+   o'zida taklif qilinadi: registrator uni ikkinchi marta yozmaydi.
 
    BU BLOK IXTIYORIY. Ilgari «bemorsiz chek yo'q» degan qoida bor edi —
    klinika uni ikki marta rad etdi: ukolga kelgan odamning ma'lumotini
@@ -48,6 +56,15 @@ type Props = {
     busy?: boolean;
 };
 
+/** Qidiruvga yozilgan matndan yangi bemor: raqam — telefon, so'zlar — familiya va ism */
+export function draftFromSearch(text: string): PatientDraft {
+    const s = text.trim().replace(/\s+/g, ' ');
+    if (!s) return EMPTY_DRAFT;
+    if (/^[+\d][\d\s()-]*$/.test(s)) return { ...EMPTY_DRAFT, phone: s };
+    const [lastName, ...rest] = s.split(' ');
+    return { ...EMPTY_DRAFT, lastName, firstName: rest.join(' ') };
+}
+
 const inputCls = 'w-full h-11 px-3 rounded-xl border border-line bg-elevated text-sm text-ink placeholder:text-faint outline-none focus:border-primary-500/50';
 
 export function QuickPatient({
@@ -55,7 +72,12 @@ export function QuickPatient({
 }: Props) {
     const { t } = useLanguage();
     const [search, setSearch] = React.useState('');
-    const { results, loading: isSearching } = usePatientSearch(search, { enabled: enabled && !picked && !isNew });
+    const { results, loading: isSearching, notFound } = usePatientSearch(search, { enabled: enabled && !picked && !isNew });
+    /** Yangi bemor — qidiruvga yozilgani qayta yozilmasin */
+    const startNew = () => {
+        if (search.trim()) onDraftChange(draftFromSearch(search));
+        onToggleNew(true);
+    };
 
     if (picked) {
         return (
@@ -94,9 +116,11 @@ export function QuickPatient({
                         placeholder={t('patients.ism')} aria-label={t('patients.ism')} className={inputCls} />
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input value={draft.phone} onChange={e => set({ phone: e.target.value })} inputMode="tel"
+                        placeholder={t('payment.phoneOptional')} aria-label={t('ui.telefon')} className={inputCls} />
                     <div role="group" aria-label={t('reception.gender')} className="grid grid-cols-2 gap-2">
                         {([['Male', t('ui.erkak')], ['Female', t('ui.ayol')]] as const).map(([value, label]) => (
-                            <button key={value} type="button" onClick={() => set({ gender: value })}
+                            <button key={value} type="button" onClick={() => set({ gender: draft.gender === value ? '' : value })}
                                 aria-pressed={draft.gender === value}
                                 className={`h-11 rounded-xl border text-sm font-semibold transition-colors ${draft.gender === value
                                     ? 'border-primary-600 bg-primary-600 text-white'
@@ -105,9 +129,8 @@ export function QuickPatient({
                             </button>
                         ))}
                     </div>
-                    <input value={draft.phone} onChange={e => set({ phone: e.target.value })} inputMode="tel"
-                        placeholder={t('payment.phoneOptional')} aria-label={t('ui.telefon')} className={inputCls} />
                 </div>
+                <p className="text-xs text-muted">{t('payment.restLater')}</p>
 
                 {duplicates.length > 0 && (
                     <div className="pt-1">
@@ -139,12 +162,19 @@ export function QuickPatient({
                     <input autoFocus value={search} onChange={e => setSearch(e.target.value)}
                         placeholder={t('advance.searchPatient')} className={`${inputCls} pl-10`} />
                 </div>
-                <button type="button" onClick={() => onToggleNew(true)}
+                <button type="button" onClick={startNew}
                     className="shrink-0 h-11 px-3.5 inline-flex items-center gap-2 rounded-xl border border-line bg-surface text-sm font-semibold text-ink hover:border-primary-400">
                     <UserPlus className="w-4 h-4" /> {t('payment.newPatient')}
                 </button>
             </div>
             {isSearching && <p className="text-xs text-faint mt-2">…</p>}
+            {notFound && (
+                <button type="button" onClick={startNew}
+                    className="mt-2 w-full min-h-11 px-3 py-2 inline-flex items-center gap-2 rounded-xl border border-dashed border-primary-400 bg-primary-500/5 text-left text-sm font-medium text-primary-700 dark:text-primary-300 hover:bg-primary-500/10">
+                    <UserPlus className="w-4 h-4 shrink-0" />
+                    <span className="min-w-0">{fill(t('payment.notFoundNew'), search.trim())}</span>
+                </button>
+            )}
             {results.length > 0 && (
                 <div className="mt-2 border border-line rounded-xl divide-y divide-line max-h-48 overflow-y-auto">
                     {results.map(p => (

@@ -19,9 +19,11 @@
       to'lov bilan birga yozilgan qo'lda xizmat qatorlari ham bekor bo'ladi).
       Noto'g'ri summa, noto'g'ri bemor, noto'g'ri xizmat, ikki marta bosish —
       hammasi shu bilan tuzatiladi: bekor qilib, qaytadan to'g'ri to'lanadi.
-      FAQAT BUGUNGI chek: o'tgan kunniki kassa kitobida yopilgan raqamni
-      o'zgartirardi va shifokor ulushi o'tgan davrda o'zgarib qolardi —
-      uning uchun «Qaytarish» bor (bugungi sana bilan yoziladi).
+      O'TGAN KUNNIKI HAM (2026-12-21). Klinika: «to'lovlarda to'lovni o'chirib
+      bo'lmayapti kassada». Ilgari faqat bugungi chek o'chardi, summasini 1 so'mga
+      tushirish esa mumkin edi — ya'ni taqiq hech narsani himoya qilmasdi. Endi
+      qoida «tuzatish» bilan bir xil: ruxsati bor xodim yoki ega; kun yopilgan
+      bo'lsa — ega yoki kunni qayta ochish ruxsati. Iz jurnalda va egaga xabarda.
 
    KIM:
      · to'lovni olgan har qanday xodim — o'z xatosini 15 daqiqa ichida
@@ -78,6 +80,8 @@ export function canCorrect(opts: {
     minutes: number; isToday: boolean; dayClosed: boolean;
     /** Chekni shu xodimning o'zi olganmi (ism bo'yicha; ism yozilmagan eski chek — ha) */
     ownReceipt: boolean;
+    /** Rad matni qaysi ruxsatni aytadi */
+    kind?: 'payEdit' | 'payDelete';
 }): { ok: true } | { ok: false; reason: string; code: string } {
     if (opts.dayClosed && !opts.owner && !opts.canReopen) {
         return { ok: false, code: 'DAY_CLOSED', reason: "Kassa kuni yopilgan — tuzatishni ega yoki kunni qayta ochish ruxsati bor xodim qiladi" };
@@ -91,27 +95,30 @@ export function canCorrect(opts: {
     if (opts.isToday && opts.minutes <= QUICK_FIX_MINUTES) return { ok: true };
     return {
         ok: false, code: 'FIX_WINDOW',
-        reason: `To'lovdan ${QUICK_FIX_MINUTES} daqiqa o'tdi — tuzatishni ega yoki «To'lovni tahrirlash» ruxsati bor xodim qiladi`,
+        reason: opts.kind === 'payDelete'
+            ? `To'lovdan ${QUICK_FIX_MINUTES} daqiqa o'tdi — o'chirishni ega yoki «To'lovni o'chirish» ruxsati bor xodim qiladi`
+            : `To'lovdan ${QUICK_FIX_MINUTES} daqiqa o'tdi — tuzatishni ega yoki «To'lovni tahrirlash» ruxsati bor xodim qiladi`,
     };
 }
 
 /**
- * Bugungi to'lovni o'chirishda shu xizmatlardan BUGUN qilingan qaytarishlar.
+ * To'lovni o'chirishda shu xizmatlardan O'SHA KUNI qilingan qaytarishlar.
  *
  * Egasi (2026-12-17, telefondan): «bu nima endi?» — kassir to'lovni «Qaytarish»
  * bilan qaytargan, keyin to'lovni o'chirmoqchi bo'lgan va «Qaytarish dan
  * foydalaning» degan tushunarsiz rad olgan. Qaytarishni bekor qiladigan tugma
  * yo'q edi — kassir boshi berk ko'chada qolardi.
  *
- * Endi: to'lov ham, uning bugungi qaytarishi ham BIRGA o'chadi (kassa sof
+ * Endi: to'lov ham, uning o'sha kungi qaytarishi ham BIRGA o'chadi (kassa sof
  * holatda: «hech narsa bo'lmagan»). Avval so'raladi: `withRefunds` bo'lmasa —
  * 409 NEEDS_REFUND_CONFIRM va qaytarilgan summa, oyna tasdiq so'raydi.
  *
- * Rad: qaytarish o'tgan kunda bo'lsa (yopilgan kassa o'zgarmasin) yoki xizmat
+ * Rad: qaytarish BOSHQA kunda bo'lsa (bir kunning kassasi kamayib, ikkinchisiniki
+ * ko'payib qolardi — pul haqiqatda bir kun kirib, boshqa kun chiqqan) yoki xizmat
  * bir necha chek bilan to'langan bo'lsa (qaytarish qaysi chekniki — noma'lum).
  * Qaytarilgan summa (so'm) qaytadi; tranzaksiya ICHIDA chaqiriladi.
  */
-async function undoTodaysRefunds(db: any, tx: any, chargeIds: string[], confirmed: boolean): Promise<number> {
+async function undoSameDayRefunds(db: any, tx: any, chargeIds: string[], confirmed: boolean): Promise<number> {
     const refunds = await db.chargePayment.findMany({ where: { chargeId: { in: chargeIds }, kind: { not: 'Payment' } } });
     if (!refunds.length) return 0;
     const total = Math.round(refunds.reduce((s: number, r: any) => s + Math.abs(r.amount || 0), 0));
@@ -125,11 +132,10 @@ async function undoTodaysRefunds(db: any, tx: any, chargeIds: string[], confirme
     }
     const refundTxIds = [...new Set(refunds.map((r: any) => r.transactionId))] as string[];
     const refundTxs = await db.transaction.findMany({ where: { id: { in: refundTxIds } } });
-    const today = tashkentDateStr();
-    const old = refundTxs.find((r: any) => r.date !== today);
-    if (old) {
+    const otherDay = refundTxs.find((r: any) => r.date !== tx.date);
+    if (otherDay) {
         throw new Refusal(409,
-            `Bu xizmatdan ${old.date} kuni ${money(total)} so'm qaytarilgan — o'tgan kungi qaytarishni o'chirib bo'lmaydi. `
+            `Bu to'lov ${tx.date} kuni olingan, ${otherDay.date} kuni esa ${money(total)} so'm qaytarilgan — o'chirish shart emas. `
             + "To'lov ham, qaytarish ham kassada turibdi, hisob to'g'ri.", 'HAS_REFUND');
     }
     /* Qaytarish chekida boshqa xizmat qatori ham bo'lsa — uni buzmaymiz */
@@ -141,7 +147,7 @@ async function undoTodaysRefunds(db: any, tx: any, chargeIds: string[], confirme
     }
     if (!confirmed) {
         throw new Refusal(409,
-            `Bu to'lovdan bugun ${money(total)} so'm qaytarilgan. O'chirsangiz, qaytarish ham o'chadi.`,
+            `Bu to'lovdan ${tx.date === tashkentDateStr() ? 'bugun' : `${tx.date} kuni`} ${money(total)} so'm qaytarilgan. O'chirsangiz, qaytarish ham o'chadi.`,
             'NEEDS_REFUND_CONFIRM', { refunded: total });
     }
     for (const rtx of refundTxs) {
@@ -225,6 +231,7 @@ export function registerPaymentCorrectionRoutes(app: any, deps: Deps) {
             minutes: minutesSince(tx.createdAt),
             isToday: tx.date === tashkentDateStr(),
             dayClosed: await isClosed(tx.clinicId, tx.date),
+            kind: flag,
         });
         if (!verdict.ok) throw new Refusal(403, verdict.reason, verdict.code);
         return { owner };
@@ -406,11 +413,6 @@ export function registerPaymentCorrectionRoutes(app: any, deps: Deps) {
     // ── 2. Bekor qilish ────────────────────────────────────────────────────
     handle('/api/transactions/:id/void', async (req, res, clinicId) => {
         const tx0 = await loadTx(req.params.id, clinicId);
-        if (tx0.date !== tashkentDateStr()) {
-            throw new Refusal(409,
-                "Faqat bugungi to'lovni bekor qilish mumkin. O'tgan kunniki uchun «Qaytarish» dan foydalaning — u bugungi sana bilan yoziladi.",
-                'NOT_TODAY');
-        }
         const { owner } = await gate(req, tx0, 'payDelete');
         const reason = reasonOf(req.body?.reason);
         const cancelLines = req.body?.cancelLines === true;
@@ -427,7 +429,7 @@ export function registerPaymentCorrectionRoutes(app: any, deps: Deps) {
                qaytarildi, yana 50 to'landi, birinchisi bekor — kassada 100 ortiqcha. */
             const chargeIds = parts.map((p: any) => p.chargeId);
             const refundsUndone = chargeIds.length
-                ? await undoTodaysRefunds(db, tx, chargeIds, withRefunds)
+                ? await undoSameDayRefunds(db, tx, chargeIds, withRefunds)
                 : 0;
             /* Bo'lib to'lash jadvalidagi to'lov — jadval (to'langan oy, jami, holat)
                bilan bog'langan; uni shartnomaning o'zida tuzatish kerak */

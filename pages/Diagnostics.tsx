@@ -258,8 +258,8 @@ export const Diagnostics: React.FC<Props> = ({
                 </select>
                 {canCreate && (
                     <button type="button" onClick={() => setShowNew(true)}
-                        className="inline-flex items-center gap-2 h-10 px-4 border border-line bg-surface text-ink rounded-lg text-sm font-medium hover:bg-elevated">
-                        <Plus className="w-4 h-4" /> {t('diagnostics.yangi_tekshiruv')}
+                        className="inline-flex items-center justify-center gap-2 h-10 px-4 bg-primary-600 hover:bg-primary-700 text-white rounded-lg text-sm font-semibold">
+                        <Plus className="w-4 h-4" /> {t('lab.addPatient')}
                     </button>
                 )}
             </div>

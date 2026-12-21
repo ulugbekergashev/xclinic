@@ -246,6 +246,42 @@ async function main() {
         const left = db.prepare('SELECT COUNT(*) AS n FROM LabResult WHERE orderItemId = ?').get(itemId);
         ok('bo\'sh qiymat natijani o\'chiradi', r.status === 200 && left?.n === 1, `${r.status} ${JSON.stringify(left)}`);
         ok('o\'chirilgach yo\'llanma yana ishlanmoqda', st?.status === 'Collected' && st?.completedAt === null, JSON.stringify(st));
+
+        console.log("\n═══ 6. KO'RSATKICHSIZ TAHLIL VA JINSSIZ BEMOR (2026-12-21) ═══");
+        /* Klinika: «analiz olgandan keyin сразу javobini chiqaradigan qilgin».
+           Ko'rsatkichsiz tahlilning natija oynasi bo'sh edi — yo'llanma
+           «Tayyor» ga hech qachon o'tmasdi. */
+        const bare = (await api('POST', '/lab-tests', { name: `Oddiy tahlil ${tag}`, code: `OT${tag}`, price: 0 })).data;
+        ok("ko'rsatkichsiz tahlil — o'z nomi bilan bitta ko'rsatkich oladi", bare?.parameters?.length === 1 && bare.parameters[0].name === `Oddiy tahlil ${tag}`, JSON.stringify(bare).slice(0, 160));
+        // Eski bazadagi holat: ko'rsatkich yo'q
+        db.prepare('DELETE FROM LabTestParameter WHERE testId = ?').run(bare.id);
+        const quick = (await api('POST', '/patients', { firstName: 'Tez', lastName: `Yozilgan${tag}`, phone: `+99894${tag}7`, force: true })).data;
+        ok('bemor jinssiz yozildi', !!quick?.id && quick.gender === '', JSON.stringify(quick).slice(0, 120));
+        const o4 = (await api('POST', '/lab-orders', { patientId: quick?.id, patientName: `Yozilgan${tag} Tez`, doctorName: '', testIds: [bare?.id] })).data;
+        await api('POST', `/lab-orders/${o4.id}/collect`);
+        const sheet4 = (await api('GET', `/lab-orders/${o4.id}/results`)).data;
+        const p4 = sheet4?.items?.[0]?.parameters || [];
+        ok('eski ko\'rsatkichsiz tahlilda ham yozadigan maydon bor', p4.length === 1, JSON.stringify(p4));
+        r = await call('POST', `/lab-orders/${o4.id}/results`, { force: true, results: [{ orderItemId: sheet4.items[0].id, parameterId: p4[0]?.parameterId, value: 'manfiy' }] }, techToken);
+        st = db.prepare('SELECT status FROM LabOrder WHERE id = ?').get(o4.id);
+        ok('proba olingan zahoti natija kiritildi — yo\'llanma tayyor', r.status === 200 && st?.status === 'Completed', `${r.status} ${JSON.stringify(st)}`);
+
+        /* Norma jinsga bog'liq, jins yozilmagan — taxmin qilinmaydi */
+        const bySex = (await api('POST', '/lab-tests', {
+            name: `Jinsli ${tag}`, code: `JN${tag}`, price: 0,
+            parameters: [{ name: 'Gemoglobin', unit: 'g/l', refLow: 130, refHigh: 160, sex: 'Male' }, { name: 'Gemoglobin', unit: 'g/l', refLow: 120, refHigh: 150, sex: 'Female' }],
+        })).data;
+        const o5 = (await api('POST', '/lab-orders', { patientId: quick?.id, patientName: `Yozilgan${tag} Tez`, doctorName: '', testIds: [bySex?.id] })).data;
+        const load5 = async () => (await api('GET', `/lab-orders/${o5.id}/results`)).data?.items?.[0];
+        let i5 = await load5();
+        ok('jins yo\'q — ikkala norma ko\'rinadi, bittasi tanlanmaydi',
+            i5?.parameters?.length === 1 && i5.parameters[0].refLow === null && /Erkak 130–160 · Ayol 120–150/.test(i5.parameters[0].refText || ''), JSON.stringify(i5?.parameters));
+        await call('POST', `/lab-orders/${o5.id}/results`, { force: true, results: [{ orderItemId: i5.id, parameterId: i5.parameters[0].parameterId, value: '125' }] }, techToken);
+        i5 = await load5();
+        ok('125 — «past» deb belgilanmadi', i5?.parameters?.[0]?.value === '125' && !i5.parameters[0].flag, JSON.stringify(i5?.parameters));
+        await api('PUT', `/patients/${quick.id}`, { gender: 'Male' });
+        i5 = await load5();
+        ok('kartada jins to\'ldirildi — norma va baho o\'zi chiqdi (erkak, 125 past)', i5?.parameters?.[0]?.refLow === 130 && i5.parameters[0].flag === 'Low' && i5.parameters[0].value === '125', JSON.stringify(i5?.parameters));
     } finally {
         db.prepare('UPDATE Clinic SET botToken = ?, labResultAutoSend = ?, labVerifyRequired = ?, labLabelSize = ?, labLabelAuto = ?, accessControl = ? WHERE id = ?')
             .run(orig.botToken, orig.labResultAutoSend, orig.labVerifyRequired, orig.labLabelSize, orig.labLabelAuto, orig.accessControl, clinicId);

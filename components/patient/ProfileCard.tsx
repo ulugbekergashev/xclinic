@@ -80,7 +80,7 @@ export const ProfileCard: React.FC<Props> = ({
     const archived = patient.status === 'Archived';
     const initials = `${patient.lastName?.[0] || ''}${patient.firstName?.[0] || ''}`.toUpperCase();
     const facts = [
-        patient.gender === 'Male' ? t('patients.modal.male') : t('patients.modal.female'),
+        patient.gender === 'Male' ? t('patients.modal.male') : patient.gender === 'Female' ? t('patients.modal.female') : '',
         age !== null ? `${age} ${t('patients.details.age')}` : '',
         patient.dob ? formatDobDDMMYYYY(patient.dob) : '',
         phone(patient.phone) || '',

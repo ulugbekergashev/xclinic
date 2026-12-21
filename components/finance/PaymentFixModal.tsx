@@ -5,8 +5,8 @@ import { Transaction } from '../../types';
 import { api } from '../../services/api';
 import { toast } from '../../services/toast';
 import { confirmAction } from '../../services/confirm';
-import { useLanguage } from '../../context/LanguageContext';
-import { formatNumber } from '../../utils/format';
+import { useLanguage, tr } from '../../context/LanguageContext';
+import { formatDate, formatNumber } from '../../utils/format';
 import { txMethodLabel, clinicPaymentTypes } from '../../utils/paymentMethods';
 import { todayISO } from '../../utils/dateUtils';
 import { payChip } from '../payment/PaymentBox';
@@ -22,8 +22,12 @@ import { payChip } from '../payment/PaymentBox';
 
    Endi: Summa · To'lov usuli · Sabab (ixtiyoriy) · [To'lovni o'chirish] [Saqlash].
    Server (`/api/transactions/:id/edit`) xizmat qatorlarini o'zi to'g'rilaydi:
-   summa kamaysa — qarz qoladi, ko'paysa — qarzdan yopiladi. O'chirish —
-   faqat bugungi chek (o'tgan kun kassasini buzmasin).
+   summa kamaysa — qarz qoladi, ko'paysa — qarzdan yopiladi.
+
+   O'CHIRISH — o'tgan kunniki ham (2026-12-21, klinika: «to'lovlarda to'lovni
+   o'chirib bo'lmayapti kassada»). Tasdiq oynasi qaysi kunning kassasi qancha
+   kamayishini aytadi; ruxsat va yopilgan kunni server tekshiradi. Kassa
+   qatoridagi axlat qutisi ham aynan shu yo'ldan o'tadi (`deletePayment`).
    ───────────────────────────────────────────────────────────────────────────── */
 
 interface Props {
@@ -37,11 +41,46 @@ interface Props {
     clinic?: { paymentMethods?: string | null } | null;
     /** Shu chek kunining kassasi yopilganmi — ogohlantirish uchun */
     dayClosed?: boolean;
+    /** «To'lovni o'chirish» ko'rinsinmi (ruxsat bo'lmasa server baribir rad etadi) */
+    allowDelete?: boolean;
+}
+
+/**
+ * To'lovni o'chirish: tasdiq → server → (kerak bo'lsa) qaytarish bo'yicha ikkinchi savol.
+ * `null` — odam fikridan qaytdi. Xatoni chaqiruvchi ko'rsatadi.
+ */
+export async function deletePayment(
+    tx: Transaction, opts: { reason?: string; dayClosed?: boolean } = {},
+): Promise<{ unpaidLines?: string[] } | null> {
+    const day = String(tx.date || '').slice(0, 10);
+    const isPast = day !== todayISO();
+    const body = [
+        isPast
+            ? tr('edit.deletePast').replace('{0}', formatDate(day)).replace('{1}', formatNumber(Math.round(tx.amount || 0)))
+            : tr('edit.deleteConfirm'),
+        opts.dayClosed ? tr('edit.closedDay') : '',
+    ].filter(Boolean).join(' ');
+    if (!(await confirmAction({ title: tr('edit.delete'), body, confirmLabel: tr('edit.delete'), danger: true }))) return null;
+    /* Bemorsiz (kassada tanlab to'langan) xizmat qarz bo'lib qolmasin — o'zi ham o'chadi */
+    const payload = { reason: opts.reason?.trim() || undefined, cancelLines: !tx.patientId };
+    try {
+        return await api.transactions.voidPayment(tx.id, payload);
+    } catch (e: any) {
+        /* Shu xizmatdan o'sha kuni pul qaytarilgan — qaytarish ham birga o'chadi, avval so'raymiz */
+        if (e?.data?.code !== 'NEEDS_REFUND_CONFIRM') throw e;
+        const ok = await confirmAction({
+            title: tr('edit.delete'),
+            body: tr('fix.withRefund').replace('{0}', formatNumber(Number(e.data.refunded) || 0)),
+            confirmLabel: tr('edit.delete'), danger: true,
+        });
+        if (!ok) return null;
+        return await api.transactions.voidPayment(tx.id, { ...payload, withRefunds: true });
+    }
 }
 
 const digits = (v: string) => Number(String(v).replace(/\D/g, '')) || 0;
 
-export const PaymentFixModal: React.FC<Props> = ({ tx, onClose, onChanged, onRepay, clinic, dayClosed }) => {
+export const PaymentFixModal: React.FC<Props> = ({ tx, onClose, onChanged, onRepay, clinic, dayClosed, allowDelete = true }) => {
     const { t } = useLanguage();
     const types = useMemo(() => clinicPaymentTypes(clinic), [clinic]);
     const [amount, setAmount] = useState('');
@@ -67,7 +106,6 @@ export const PaymentFixModal: React.FC<Props> = ({ tx, onClose, onChanged, onRep
 
     if (!tx) return null;
     const fromBalance = tx.type === 'Balance';
-    const isToday = String(tx.date || '').slice(0, 10) === todayISO();
     const picked = types.find(x => x.id === typeId) || null;
     const newAmount = digits(amount);
     const amountChanged = newAmount > 0 && newAmount !== Math.round(tx.amount || 0);
@@ -93,28 +131,13 @@ export const PaymentFixModal: React.FC<Props> = ({ tx, onClose, onChanged, onRep
 
     const remove = async () => {
         if (busy) return;
-        if (!(await confirmAction({ title: t('edit.delete'), body: t('edit.deleteConfirm'), confirmLabel: t('edit.delete') }))) return;
         setBusy(true); setError('');
-        /* Bemorsiz (kassada tanlab to'langan) xizmat qarz bo'lib qolmasin — o'zi ham o'chadi */
-        const opts = { reason: reason.trim() || undefined, cancelLines: !tx.patientId };
         try {
-            let r;
-            try {
-                r = await api.transactions.voidPayment(tx.id, opts);
-            } catch (e: any) {
-                /* Shu xizmatdan bugun pul qaytarilgan — qaytarish ham birga o'chadi, avval so'raymiz */
-                if (e?.data?.code !== 'NEEDS_REFUND_CONFIRM') throw e;
-                const ok = await confirmAction({
-                    title: t('edit.delete'),
-                    body: t('fix.withRefund').replace('{0}', formatNumber(Number(e.data.refunded) || 0)),
-                    confirmLabel: t('edit.delete'),
-                });
-                if (!ok) return;
-                r = await api.transactions.voidPayment(tx.id, { ...opts, withRefunds: true });
-            }
+            const r = await deletePayment(tx, { reason, dayClosed });
+            if (!r) return;
             toast.success(t('edit.deleted'));
             onChanged('void', tx.id);
-            const repay = (r?.unpaidLines?.length || 0) > 0 && !!tx.patientId && onRepay;
+            const repay = (r.unpaidLines?.length || 0) > 0 && !!tx.patientId && onRepay;
             const who = { n: tx.patientName, id: tx.patientId };
             onClose();
             if (repay) onRepay!(who.n, who.id);
@@ -179,13 +202,11 @@ export const PaymentFixModal: React.FC<Props> = ({ tx, onClose, onChanged, onRep
                 {error && <p role="alert" className="text-sm font-medium text-red-600 dark:text-red-400">{error}</p>}
 
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                    {isToday ? (
+                    {allowDelete && (
                         <button type="button" onClick={remove} disabled={busy}
                             className="inline-flex items-center gap-1.5 h-10 px-3 rounded-xl text-sm font-semibold text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50">
                             <Trash2 className="w-4 h-4" aria-hidden="true" /> {t('edit.delete')}
                         </button>
-                    ) : (
-                        <p className="text-[12px] text-muted max-w-[14rem]">{t('edit.deleteOnlyToday')}</p>
                     )}
                     <div className="ml-auto flex gap-2">
                         <button type="button" onClick={onClose} disabled={busy}
@@ -207,9 +228,20 @@ export const PaymentFixModal: React.FC<Props> = ({ tx, onClose, onChanged, onRep
  *  (o'z cheki 15 daqiqa ichida; keyin — ruxsat yoki ega). Kun yopilganini
  *  server tekshiradi va tushunarli xato qaytaradi. */
 export const QUICK_FIX_MINUTES = 15;
-export function canFixPayment(tx: Transaction, opts: { owner: boolean; canEdit: boolean; canTake: boolean; me?: string }, now = Date.now()): boolean {
+type FixRights = { owner: boolean; canEdit: boolean; canDelete?: boolean; canTake: boolean; me?: string };
+export function canFixPayment(tx: Transaction, opts: FixRights, now = Date.now()): boolean {
     if (tx.type === 'Refund' || tx.status !== 'Paid') return false;
     if (opts.owner || opts.canEdit) return true;
+    return isOwnFreshReceipt(tx, opts, now);
+}
+
+/** O'chira oladimi — «To'lovni o'chirish» ruxsati, ega yoki o'zining yangi cheki */
+export function canDeletePayment(tx: Transaction, opts: FixRights, now = Date.now()): boolean {
+    if (tx.type === 'Refund' || tx.status !== 'Paid') return false;
+    return opts.owner || !!opts.canDelete || isOwnFreshReceipt(tx, opts, now);
+}
+
+function isOwnFreshReceipt(tx: Transaction, opts: FixRights, now: number): boolean {
     if (!opts.canTake || !tx.createdAt) return false;
     /* Tezkor tuzatish — faqat o'z cheki (server id bo'yicha ham tekshiradi) */
     if (tx.receivedByName && opts.me && tx.receivedByName.trim() !== opts.me.trim()) return false;

@@ -62,9 +62,8 @@ test.describe('XClinic — asosiy oqimlar', () => {
         await modal.getByLabel(/^familiya/i).fill('E2E' + tag);
         await modal.getByLabel(/^ism/i).fill('Sinov');
         await modal.getByLabel(/^telefon/i).fill('+99890' + tag.slice(0, 7));
-        /* `Tug'ilgan sana` bu formada `required` — to'ldirilmasa brauzer
-           submitni O'ZI to'sadi va JS validatsiyasi umuman ishlamaydi. */
-        await modal.getByLabel(/tug'ilgan sana/i).fill('1990-05-15');
+        /* Uchta maydon yetadi; qolgani «Qo'shimcha ma'lumot» ostida (2026-12-21) */
+        await expect(modal.getByLabel(/tug'ilgan sana/i)).toHaveCount(0);
 
         await modal.getByRole('button', { name: /saqlash/i }).click();
 
@@ -92,7 +91,6 @@ test.describe('XClinic — asosiy oqimlar', () => {
         const tag = uniq();
         await modal.getByLabel(/^familiya/i).fill('Yomon' + tag);
         await modal.getByLabel(/^ism/i).fill('Telefon');
-        await modal.getByLabel(/tug'ilgan sana/i).fill('1990-05-15');
         /* `type="tel"` emas, oddiy matn — brauzer buni to'smaydi, ya'ni
            tekshiruv BIZNING validatsiyamizga tushadi. */
         await modal.getByLabel(/^telefon/i).fill('abcdefg!!!');

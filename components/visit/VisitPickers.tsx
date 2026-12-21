@@ -59,7 +59,7 @@ export const LabPicker: React.FC<{
                                 onChange={() => setPicked(p => on ? p.filter(y => y !== x.id) : [...p, x.id])} />
                             <span className="flex-1 min-w-0">
                                 <span className="block text-sm text-ink truncate">{x.name}</span>
-                                <span className="block text-xs text-faint">{x.sampleType} · {x.turnaroundHours} {t('visit.hours')}</span>
+                                <span className="block text-xs text-faint">{x.sampleType}</span>
                             </span>
                             <span className="text-sm tabular-nums text-muted">{formatNumber(x.price)}</span>
                         </label>

@@ -61,8 +61,6 @@ interface Props {
     userRole?: UserRole;
     /** DOCTOR roli uchun avtomatik biriktirish */
     doctorId?: string;
-    /** true = faqat asosiy maydonlar ochiq, qolgani yig'iladigan */
-    compact?: boolean;
     /** Yaratishda rasm yuklash maydoni ham ko'rinsin */
     allowPhoto?: boolean;
     /** Saqlangandan keyin. `kind` chaqiruvchiga qaror berish uchun:
@@ -73,18 +71,23 @@ interface Props {
 
 const emptyForm = {
     firstName: '', lastName: '', phone: '', secondaryPhone: '',
-    dob: '', gender: 'Male', address: '', medicalHistory: '',
+    /* Jins — bo'sh. Ilgari 'Male' edi: qo'shimcha bo'lim ochilmasa, har bir
+       yangi bemor jimgina «Erkak» bo'lib saqlanardi. */
+    dob: '', gender: '', address: '', medicalHistory: '',
     doctorId: '', pinfl: '', cardNumber: '', status: 'Active',
 };
 
 export const PatientFormModal: React.FC<Props> = ({
     isOpen, onClose, patient = null, onCreate, onUpdate,
-    doctors = [], userRole, doctorId, compact = false, allowPhoto = false, onSaved,
+    doctors = [], userRole, doctorId, allowPhoto = false, onSaved,
 }) => {
     const { t } = useLanguage();
     const isEdit = !!patient;
     const [form, setForm] = useState({ ...emptyForm });
-    const [showMore, setShowMore] = useState(!compact);
+    /* YANGI BEMOR — UCHTA MAYDON: familiya, ism, telefon (klinika, 2026-12-21:
+       «ma'lumotlarni keyin to'ldirib, hozir vaqti yo'q»). Qolgani shu oynada
+       «Qo'shimcha ma'lumot» ostida yoki keyin bemor kartasida. */
+    const [showMore, setShowMore] = useState(isEdit);
     const [saving, setSaving] = useState(false);
     const [lookupLoading, setLookupLoading] = useState(false);
     const [photo, setPhoto] = useState<File | null>(null);
@@ -112,7 +115,7 @@ export const PatientFormModal: React.FC<Props> = ({
                 phone: patient.phone || '',
                 secondaryPhone: patient.secondaryPhone || '',
                 dob: patient.dob || '',
-                gender: patient.gender || 'Male',
+                gender: patient.gender || '',
                 address: patient.address || '',
                 medicalHistory: patient.medicalHistory || '',
                 doctorId: patient.doctorId || '',
@@ -123,10 +126,10 @@ export const PatientFormModal: React.FC<Props> = ({
             setShowMore(true);
         } else {
             setForm({ ...emptyForm });
-            setShowMore(!compact);
+            setShowMore(false);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isOpen, patient?.id, compact]);
+    }, [isOpen, patient?.id]);
 
     const handleLookupPinfl = async () => {
         if (!form.pinfl || form.pinfl.length < 14) {
@@ -172,7 +175,7 @@ export const PatientFormModal: React.FC<Props> = ({
                 phone: form.phone,
                 secondaryPhone: form.secondaryPhone || undefined,
                 dob: form.dob,
-                gender: form.gender as 'Male' | 'Female',
+                gender: form.gender as Patient['gender'],
                 address: form.address || undefined,
                 medicalHistory: form.medicalHistory || '',
                 doctorId: isDoctor ? doctorId : (form.doctorId || undefined),
@@ -338,15 +341,19 @@ export const PatientFormModal: React.FC<Props> = ({
                     ) : null}
                 </div>
 
-                {compact && !isEdit && (
-                    <button
-                        type="button"
-                        onClick={() => setShowMore(s => !s)}
-                        className="flex items-center gap-1.5 text-sm font-medium text-primary-600 hover:text-primary-700"
-                    >
-                        <ChevronDown className={`w-4 h-4 transition-transform ${showMore ? 'rotate-180' : ''}`} />
-                        {t('patientformmodal.qoshimcha_malumot')}
-                    </button>
+                {!isEdit && (
+                    <div>
+                        <button
+                            type="button"
+                            onClick={() => setShowMore(s => !s)}
+                            aria-expanded={showMore}
+                            className="flex items-center gap-1.5 text-sm font-medium text-primary-600 hover:text-primary-700 dark:text-primary-300 dark:hover:text-primary-200"
+                        >
+                            <ChevronDown className={`w-4 h-4 transition-transform ${showMore ? 'rotate-180' : ''}`} />
+                            {t('patientformmodal.qoshimcha_malumot')}
+                        </button>
+                        {!showMore && <p className="mt-1 text-xs text-muted">{t('payment.restLater')}</p>}
+                    </div>
                 )}
 
                 {showMore && (
@@ -437,7 +444,8 @@ export const PatientFormModal: React.FC<Props> = ({
                                     <button
                                         key={g}
                                         type="button"
-                                        onClick={() => setForm(f => ({ ...f, gender: g }))}
+                                        aria-pressed={form.gender === g}
+                                        onClick={() => setForm(f => ({ ...f, gender: f.gender === g ? '' : g }))}
                                         className={`flex-1 h-10 rounded-lg text-sm font-medium border transition-all ${form.gender === g
                                             ? 'bg-primary-600 text-white border-primary-600'
                                             : 'bg-surface text-muted border-line hover:border-primary-400'}`}

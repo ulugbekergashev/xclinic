@@ -18,10 +18,12 @@ import { formatNumber } from '../utils/format';
    laboratoriya zonasining o'zi, faqat to'liq:
 
      1. Proba olish  — odamlar: proba hali olinmagan. «Olindi» — shu yerda.
-     2. Ishlanmoqda  — probirkalar, namuna turi bo'yicha shtativlarda. Har
-        probirka — bitta tahlil; bosilsa natija kiritish ochiladi. Muddati
-        o'tgani qizil nuqta bilan (muddat = proba olingan vaqt + tahlilning
-        bajarilish muddati).
+     2. Ishlanmoqda  — probasi olingan odamlar, har birida «Natija kiritish».
+        Ilgari bu yerda probirkalar turardi va ostida «24 soat qoldi» yozuvi:
+        klinika uni «24 soat kutish kerak, natija kiritib bo'lmaydi» deb
+        tushundi, probirka bosilishini esa hech kim bilmadi (2026-12-21).
+        Kutish YO'Q — natija proba olinishi bilan kiritiladi. Muddat faqat
+        o'tib ketganda ko'rinadi: «kechikdi».
      3. Tayyor       — bugun chiqqan natijalar; shifokor hali ko'rmagani
         sariq bilan.
 
@@ -40,6 +42,8 @@ interface Props {
     verifyRequired?: boolean;
     /** Natijalar oynasi — kiritish ham, ko'rish va chop etish ham shu */
     onOpen: (order: LabOrder) => void;
+    /** Bu xodim natija kirita oladimi — bo'lmasa tugma «Ko'rish» */
+    canEnter?: boolean;
     /** Qon olishga chaqirish (0049, ixtiyoriy) — tablo talon bilan e'lon qiladi */
     onCall?: (order: LabOrder) => void;
 }
@@ -52,8 +56,8 @@ const COL = 'card min-w-0 p-3 flex flex-col gap-2';
 const HEAD = 'flex items-center gap-2 px-1 pb-1 text-sm font-semibold text-ink';
 const hhmm = (iso: string) => { const d = new Date(iso); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
-/* Probirka qopqog'ining rangi — NAMUNA TURI (tahlil katalogidagi maydon).
-   Laboratoriyada ham shunday: qopqoq rangi ichida nima borligini bildiradi. */
+/* Nuqta rangi — NAMUNA TURI (tahlil katalogidagi maydon), probirka qopqog'i kabi:
+   laboratoriyada ham qopqoq rangi ichida nima borligini bildiradi. */
 const CAP: Record<string, string> = {
     Qon: 'bg-red-500',
     Siydik: 'bg-amber-400',
@@ -64,10 +68,10 @@ const capOf = (sample: string) => CAP[sample] || 'bg-gray-400';
 
 const dayKey = (iso?: string | null) => (iso ? new Date(iso).toDateString() : '');
 
-export const LabLine: React.FC<Props> = ({ orders, tests, busy, onCollect, onOpen, onLabel, onCall, verifyRequired }) => {
+export const LabLine: React.FC<Props> = ({ orders, tests, busy, onCollect, onOpen, onLabel, onCall, verifyRequired, canEnter = false }) => {
     const { t } = useLanguage();
 
-    // «12 daq», «40 daq qoldi» — daqiqada bir yangilanadi
+    // «12 daq kutmoqda» — daqiqada bir yangilanadi
     const [now, setNow] = useState(() => Date.now());
     useEffect(() => {
         const id = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -98,37 +102,50 @@ export const LabLine: React.FC<Props> = ({ orders, tests, busy, onCollect, onOpe
     const waiting = notTaken.filter(o => now - +new Date(o.orderedAt) <= DAY);
     const stale = notTaken.filter(o => now - +new Date(o.orderedAt) > DAY);
     const [showStale, setShowStale] = useState(false);
-    /* 2. Ishlanmoqda — probirka = tahlil. Shtativ = namuna turi. */
-    const racks = useMemo(() => {
-        const bySample = new Map<string, { sample: string; tubes: { key: string; order: LabOrder; name: string; done: boolean; left: number }[] }>();
-        for (const o of live) {
-            if (!o.sampleCollectedAt) continue;
-            for (const item of o.items || []) {
-                const test = testById.get(item.testId);
-                const sample = test?.sampleType || t('labline.otherSample');
-                const deadline = +new Date(o.sampleCollectedAt) + (test?.turnaroundHours ?? 24) * 3_600_000;
-                const rack = bySample.get(sample) || { sample, tubes: [] };
-                rack.tubes.push({ key: item.id, order: o, name: item.testName, done: item.status === 'Completed', left: (deadline - now) / 60_000 });
-                bySample.set(sample, rack);
-            }
-        }
-        // Shtativ ichida: muddati eng yaqini (yoki o'tgani) birinchi
-        return [...bySample.values()].map(r => ({ ...r, tubes: r.tubes.sort((a, b) => a.left - b.left) }));
-    }, [live, testById, now, t]);
-    const tubeCount = racks.reduce((n, r) => n + r.tubes.filter(x => !x.done).length, 0);
+    /* 2. Ishlanmoqda — probasi olingan, natijasi hali to'liq emas.
+
+       HOZIRGINA OLINGANI TEPADA (shoshilinch undan ham oldin): laborant
+       «Olindi» ni bosib, o'sha odamning natijasini darhol kiritadi — uni
+       ro'yxat oxiridan qidirmasin. Muddati bir kundan ko'p o'tib ketgan
+       eskilari yig'iq turadi, soni ko'rinadi. */
+    const working = live.filter(o => o.sampleCollectedAt).map(o => {
+        const taken = +new Date(o.sampleCollectedAt as string);
+        const items = o.items || [];
+        const pending = items.filter(i => i.status !== 'Completed');
+        const lateBy = Math.max(-Infinity, ...pending.map(i =>
+            now - taken - (testById.get(i.testId)?.turnaroundHours || 24) * 3_600_000));
+        return { order: o, taken, late: lateBy > 0, old: lateBy > DAY, done: items.length - pending.length, total: items.length };
+    }).sort((a, b) => Number(b.order.priority === 'Urgent') - Number(a.order.priority === 'Urgent') || b.taken - a.taken);
+    const workingNow = working.filter(x => !x.old);
+    const workingOld = working.filter(x => x.old);
+    const [showOld, setShowOld] = useState(false);
+    const takenText = (ms: number) => {
+        const d = new Date(ms);
+        const at = hhmm(d.toISOString());
+        return fill(t('labline.takenAt'), d.toDateString() === new Date(now).toDateString()
+            ? at : `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')} ${at}`);
+    };
     /* 3. Bugun tayyor bo'lganlar — ko'rilmagani tepada. */
     const today = new Date().toDateString();
     const ready = orders.filter(o => o.status === 'Completed' && dayKey(o.completedAt) === today)
         .sort((a, b) => Number(!!a.seenByDoctorAt) - Number(!!b.seenByDoctorAt) || +new Date(b.completedAt || 0) - +new Date(a.completedAt || 0));
 
     const testsOf = (o: LabOrder) => (o.items || []).map(i => i.testName).join(' · ') || '—';
+    /** Namuna turlari — rangli nuqtalar */
+    const sampleDots = (o: LabOrder) => (
+        <span aria-hidden="true" className="shrink-0 flex gap-0.5">
+            {[...new Set((o.items || []).map(i => testById.get(i.testId)?.sampleType || ''))].map(s => (
+                <span key={s} className={`w-2 h-2 rounded-full ${capOf(s)}`} />
+            ))}
+        </span>
+    );
     return (
             <section aria-labelledby="lab-line-title">
                 {/* Ko'rinadigan sarlavha va tashqi karta olib tashlandi (2026-11-29):
                     sahifaning o'zi laboratoriya, ustunlar o'zini aytadi */}
                 <h2 id="lab-line-title" className="sr-only">{t('labline.title')}</h2>
 
-                <div className="grid grid-cols-1 gap-3 xl:items-start xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,1fr)]">
+                <div className="grid grid-cols-1 gap-3 xl:items-start xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1.15fr)_minmax(0,1fr)]">
                     {/* ── 1. Proba olish ── */}
                     <div className={COL}>
                         <p className={HEAD}><span aria-hidden="true" className="w-2 h-2 rounded-full bg-amber-500" />{fill(t('labline.sample'), waiting.length)}</p>
@@ -161,11 +178,7 @@ export const LabLine: React.FC<Props> = ({ orders, tests, busy, onCollect, onOpe
                                                     <span className="text-sm font-semibold text-ink truncate">{o.patientName}</span>
                                                 </span>
                                                 <span className="flex items-center gap-1.5 min-w-0">
-                                                    <span aria-hidden="true" className="shrink-0 flex gap-0.5">
-                                                        {[...new Set((o.items || []).map(i => testById.get(i.testId)?.sampleType || ''))].map(s => (
-                                                            <span key={s} className={`w-2 h-2 rounded-full ${capOf(s)}`} />
-                                                        ))}
-                                                    </span>
+                                                    {sampleDots(o)}
                                                     <span className="text-xs text-muted truncate">{testsOf(o)}</span>
                                                 </span>
                                                 <span className="text-xs font-medium truncate">
@@ -215,46 +228,55 @@ export const LabLine: React.FC<Props> = ({ orders, tests, busy, onCollect, onOpe
 
                     {/* ── 2. Ishlanmoqda ── */}
                     <div className={COL}>
-                        <p className={HEAD}><span aria-hidden="true" className="w-2 h-2 rounded-full bg-sky-500" />{fill(t('labline.working'), tubeCount)}</p>
-                        {racks.length === 0 ? (
+                        <p className={HEAD}><span aria-hidden="true" className="w-2 h-2 rounded-full bg-sky-500" />{fill(t('labline.working'), workingNow.length)}</p>
+                        {workingNow.length === 0 && (
                             <p className="px-1 py-4 text-sm text-muted">{t('labline.workingNone')}</p>
-                        ) : racks.map(r => {
-                            const late = r.tubes.filter(x => !x.done && x.left < 0).length;
-                            return (
-                                <div key={r.sample} className="rounded-xl border border-line bg-surface px-3 pt-2.5 pb-3">
-                                    <p className="flex items-center gap-2 text-xs font-semibold text-ink">
-                                        <span aria-hidden="true" className={`w-2.5 h-2.5 rounded-full ${capOf(r.sample)}`} />
-                                        {r.sample}
-                                        <span className="font-normal text-muted">{fill(t('labline.tubes'), r.tubes.filter(x => !x.done).length)}</span>
-                                        {late > 0 && <span className="ml-auto text-red-600 dark:text-red-400">{fill(t('labline.late'), late)}</span>}
-                                    </p>
-                                    <div className="mt-2.5 flex flex-wrap gap-x-2 gap-y-3">
-                                        {r.tubes.map(x => {
-                                            const isLate = !x.done && x.left < 0;
-                                            /* To'lovsiz natija saqlanmaydi (server 402 qaytaradi) —
-                                               laborant buni oynani ochmasdan oldin ko'rsin. */
-                                            const unpaid = !x.done && (x.order as LabOrder & Paid).paid === false;
-                                            const state = x.done ? t('labline.entered') : unpaid ? t('labline.unpaid') : isLate ? t('labline.overdue') : fill(t('labline.left'), span(x.left));
-                                            const label = `${x.order.patientName} — ${x.name}: ${state}`;
-                                            return (
-                                                <button key={x.key} type="button" onClick={() => onOpen(x.order)} title={label} aria-label={label}
-                                                    className="group w-[96px] flex flex-col items-center gap-1 rounded-lg py-1 hover:bg-elevated transition-colors">
-                                                    <span aria-hidden="true" className="flex flex-col items-center">
-                                                        <span className={`w-1.5 h-1.5 mb-0.5 rounded-full ${isLate ? 'bg-red-500' : x.done ? 'bg-emerald-500' : 'bg-transparent'}`} />
-                                                        <span className={`w-[15px] h-[6px] rounded-sm ${capOf(r.sample)}`} />
-                                                        <span className={`w-[11px] h-9 rounded-b-[6px] border-[1.5px] border-t-0 ${x.done
-                                                            ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-400/40'
-                                                            : isLate ? 'border-red-300 dark:border-red-800 bg-red-400/50' : 'border-sky-300 dark:border-sky-700 bg-sky-400/40'}`} />
-                                                    </span>
-                                                    <span className="w-full text-center text-[10.5px] leading-tight font-semibold text-ink truncate">{initialsOf(x.order.patientName)} · {x.name}</span>
-                                                    <span className={`w-full text-center text-[10px] leading-tight font-medium truncate ${unpaid ? 'text-amber-700 dark:text-amber-400' : isLate ? 'text-red-600 dark:text-red-400' : x.done ? 'text-emerald-700 dark:text-emerald-400' : 'text-muted'}`}>{state}</span>
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                </div>
-                            );
-                        })}
+                        )}
+                        {(workingNow.length > 0 || (showOld && workingOld.length > 0)) && (
+                            <ul className="flex flex-col gap-2">
+                                {[...workingNow, ...(showOld ? workingOld : [])].map((x, index) => {
+                                    const o = x.order;
+                                    /* To'lovsiz natija saqlanmaydi (server 402 qaytaradi) —
+                                       laborant buni oynani ochmasdan oldin ko'rsin. */
+                                    const unpaid = (o as LabOrder & Paid).paid === false;
+                                    const action = canEnter ? t('labline.enter') : t('labline.open');
+                                    return (
+                                        <li key={o.id} className="flex items-center gap-3 px-2.5 py-2 rounded-xl border border-line bg-surface">
+                                            <span className="min-w-0 flex-1 flex flex-col leading-snug">
+                                                <span className="flex items-center gap-1.5 min-w-0">
+                                                    {o.ticket && <span className="shrink-0 h-5 px-1.5 rounded bg-ink text-surface text-[11px] font-black tabular-nums leading-5">{o.ticket}</span>}
+                                                    <span className="text-sm font-semibold text-ink truncate">{o.patientName}</span>
+                                                </span>
+                                                <span className="flex items-center gap-1.5 min-w-0">
+                                                    {sampleDots(o)}
+                                                    <span className="text-xs text-muted truncate">{testsOf(o)}</span>
+                                                </span>
+                                                <span className="text-xs font-medium truncate">
+                                                    {unpaid && <span className="text-amber-700 dark:text-amber-400">{t('labline.unpaid')} · </span>}
+                                                    {x.late && <span className="text-red-600 dark:text-red-400">{t('labline.overdue')} · </span>}
+                                                    {o.priority === 'Urgent' && <span className="text-red-600 dark:text-red-400">{t('lab.urgent')} · </span>}
+                                                    {x.done > 0 && <span className="text-emerald-700 dark:text-emerald-400">{t('labline.partial').replace('{0}', String(x.done)).replace('{1}', String(x.total))} · </span>}
+                                                    <span className="text-faint">{takenText(x.taken)}</span>
+                                                </span>
+                                            </span>
+                                            <button type="button" onClick={() => onOpen(o)} disabled={busy}
+                                                aria-label={`${o.patientName}: ${action}`}
+                                                className={`shrink-0 h-9 px-3 rounded-lg text-xs font-semibold transition-colors disabled:opacity-50 ${canEnter && index === 0
+                                                    ? 'bg-primary-600 hover:bg-primary-700 text-white'
+                                                    : 'border border-line bg-surface text-ink hover:border-primary-400'}`}>
+                                                {action}
+                                            </button>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        )}
+                        {workingOld.length > 0 && (
+                            <button type="button" onClick={() => setShowOld(v => !v)} aria-expanded={showOld}
+                                className="px-1 text-left text-xs font-medium text-amber-700 dark:text-amber-400 hover:underline">
+                                {fill(t('labline.oldWorking'), workingOld.length)} — {showOld ? t('labline.hide') : t('labline.show')}
+                            </button>
+                        )}
                     </div>
 
 

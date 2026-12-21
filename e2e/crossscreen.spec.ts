@@ -63,7 +63,6 @@ async function addPatient(page: Page, surname: string, n: string) {
     await page.locator('input[name="lastName"]').fill(surname);
     await page.locator('input[name="firstName"]').fill('Sinov');
     await page.locator('input[name="phone"]').fill(`+99890${n.slice(0, 7)}`);
-    await page.locator('input[name="dob"]').fill('1988-04-12');
     await page.getByRole('button', { name: /^Saqlash$/ }).click();
     await expect(page.getByText(surname).first()).toBeVisible();
 }

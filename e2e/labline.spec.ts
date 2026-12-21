@@ -3,8 +3,9 @@
  * Ikkalasi «Bugun» xaritasining tilida: bemor yoki probirka zonadan zonaga
  * o'tadi. Shuning uchun sinov ro'yxatdagi matnni emas, HARAKATNI tekshiradi:
  *
- *   · «Olindi» → odam proba navbatidan ketadi, probirkasi «Ishlanmoqda» da;
- *   · to'lanmagan probirka belgilangan; kassada to'langach belgi O'ZI ketadi
+ *   · «Olindi» → odam «Ishlanmoqda» ga o'tadi va yonida darhol «Natija kiritish»
+ *     (2026-12-21: «24 soat qoldi» yozuvi klinikani adashtirgan edi);
+ *   · to'lanmagani belgilangan; kassada to'langach belgi O'ZI ketadi
  *     (sahifa qayta yuklanmasdan — ilgari laborant sahifani yangilamaguncha
  *     «to'lanmagan» turardi);
  *   · natija saqlangach yo'llanma «Bugun tayyor» ga o'tadi;
@@ -50,28 +51,30 @@ test.describe('Laboratoriya liniyasi', () => {
         await page.evaluate(() => { (window as any).__sameDocument = true; });
 
         // ── 1. Proba olish ──────────────────────────────────────────────
-        const waiting = line.locator('li', { hasText: name });
+        const waiting = line.locator('li', { hasText: name }).filter({ has: page.getByRole('button', { name: /Olindi$/ }) });
         await expect(waiting).toBeVisible();
         await expect(waiting).toContainText(/To'lanmagan/);
         await waiting.getByRole('button', { name: /Olindi$/ }).click();
         await expect(waiting).toHaveCount(0, { timeout: 15_000 });
 
-        // ── 2. Ishlanmoqda: probirka, to'lanmagan ───────────────────────
-        const tube = line.locator(`button[title^="${name} — "]`).first();
-        await expect(tube).toBeVisible();
-        await expect(tube).toHaveAttribute('title', /to'lanmagan/);
+        // ── 2. Ishlanmoqda: natija darhol kiritiladi, to'lanmagan ───────
+        const enter = line.getByRole('button', { name: `${name}: Natija kiritish` });
+        await expect(enter).toBeVisible();
+        const working = line.locator('li', { hasText: name });
+        await expect(working).toContainText(/to'lanmagan/);
+        await expect(working).not.toContainText(/qoldi/);
 
         /* To'lov «boshqa kompyuterda» — API orqali. Ochiq turgan liniya buni
-           o'zi bilishi kerak: belgi ketadi, o'rniga muddat chiqadi. */
+           o'zi bilishi kerak: belgi ketadi. */
         const charges: any[] = await (await request.get(`/api/charges?patientId=${patient.id}&status=Unpaid`, { headers })).json();
         expect(charges.length, 'tahlil uchun hisob qatori bor').toBeGreaterThan(0);
         const paid = await request.post('/api/payments', { headers, data: { chargeIds: charges.map(c => c.id), method: 'Cash' } });
         expect(paid.status()).toBe(200);
-        await expect(tube).toHaveAttribute('title', /qoldi|kechikdi/, { timeout: 20_000 });
+        await expect(working).not.toContainText(/to'lanmagan/, { timeout: 20_000 });
         expect(await page.evaluate(() => (window as any).__sameDocument === true), 'sahifa qayta yuklanmadi').toBe(true);
 
         // ── 3. Natija kiritish → «Bugun tayyor» ─────────────────────────
-        await tube.click();
+        await enter.click();
         const dialog = page.locator('div.fixed.inset-0').last();
         await expect(dialog.getByRole('heading', { name })).toBeVisible({ timeout: 15_000 });
         const inputs = dialog.locator('tbody input');
@@ -82,7 +85,7 @@ test.describe('Laboratoriya liniyasi', () => {
         await page.waitForTimeout(2500);
         await dialog.getByRole('button', { name: /^Yopish$/ }).click();
 
-        await expect(line.locator(`button[title^="${name} — "]`)).toHaveCount(0, { timeout: 15_000 });
+        await expect(enter).toHaveCount(0, { timeout: 15_000 });
         const ready = line.locator('li', { hasText: name });
         await expect(ready).toBeVisible();
         /* Tashqi (qabulsiz) yo'llanma: «Ko'rdim» faqat qabul varag'idan qo'yiladi,
