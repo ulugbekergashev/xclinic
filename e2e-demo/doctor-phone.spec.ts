@@ -39,3 +39,43 @@ test('Demo: shifokor telefonda — ro\'yxat va «Keyingisini chaqirish»', async
         }
     }
 });
+
+/* Rol almashtirgich ilgari faqat kompyuterdagi yuqori qatorda edi:
+   havolani telefonda ochgan odam boshqa rollarni umuman ko'ra olmasdi. */
+test('Demo: telefonda rolni almashtirish', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await go(page, '/reception');
+
+    const button = page.getByRole('button', { name: /^Kim sifatida ko'ramiz\?/ });
+    const sheet = page.getByRole('dialog', { name: "Kim sifatida ko'ramiz?" });
+    const tab = (name: string) => page.getByRole('navigation').getByRole('button', { name, exact: true });
+    await expect(button).toContainText('Ega');
+    await expect(tab('Kassa')).toBeVisible();
+
+    await button.click();
+    await expect(sheet).toBeInViewport({ ratio: 1 });
+    await sheet.getByRole('button', { name: /^Shifokor/ }).click();
+    await expect(sheet).toHaveCount(0);
+    await expect(button).toContainText('Shifokor');
+    await expect(tab('Kassa')).toHaveCount(0);
+    await expect(page.getByRole('list', { name: 'Bugungi bemorlar' })).toBeVisible();
+
+    await button.click();
+    await sheet.getByRole('button', { name: /^Laborant/ }).click();
+    await expect(button).toContainText('Laborant');
+    await expect(tab('Laboratoriya')).toBeVisible();
+
+    // Sahifa yangilansa ham tanlangan rol qoladi
+    await page.reload({ waitUntil: 'load' });
+    await expect(button).toContainText('Laborant');
+
+    // Esc va fonga bosish yopadi, rol o'zgarmaydi
+    await button.click();
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    await button.click();
+    await page.mouse.click(195, 60);
+    await expect(sheet).toHaveCount(0);
+    await expect(button).toContainText('Laborant');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});

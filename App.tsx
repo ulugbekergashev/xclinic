@@ -1,6 +1,7 @@
 ﻿
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { IS_DEMO_BUILD } from './services/demoBuild';
+import { DemoRoleSelect, DemoRoleButton, DemoRoleProfile } from './components/DemoRoleSwitcher';
 
 /* ─── MARSHRUT BO'YICHA BO'LISH (S5.5, T08) ─────────────────────────────────
 
@@ -73,17 +74,6 @@ import { visibleNavigation as buildNavigation, canOpenModule, homeFor, navLabelK
 import { LanguageProvider, useLanguage, tr, fill } from './context/LanguageContext';
 import { Language } from './i18n/translations';
 
-
-/* Namoyishdagi rollar. Shifokorning `doctorId` si demo ma'lumotidagi
-   shifokor bilan mos bo'lishi SHART: navbat aynan shu bo'yicha
-   filtrlanadi va mos kelmasa ekran bo'sh chiqadi. */
-const DEMO_ROLE_PROFILES: Record<string, { label: string; name: string; doctorId?: string }> = {
-  [UserRole.CLINIC_ADMIN]: { label: 'Ega', name: 'Demo Admin' },
-  [UserRole.DOCTOR]: { label: tr('ui.shifokor_2'), name: 'Dr. Kamola Ahmedova', doctorId: 'demo-doctor-1' },
-  [UserRole.RECEPTIONIST]: { label: 'Registrator', name: 'Registrator' },
-  [UserRole.LAB_TECHNICIAN]: { label: 'Laborant', name: 'Laborant' },
-  [UserRole.NURSE]: { label: tr('ui.hamshira'), name: tr('ui.hamshira') },
-};
 
 /* Manzil → sahifa nomi. Yuqori qatorda klinika nomi ostida turadi va
    brauzer tabining sarlavhasiga ham shu tushadi.
@@ -546,6 +536,24 @@ const sinceDate = (n: number) => formatDateToISO(new Date(Date.now() - n * 86400
        Statsionar. Ro'yxat bitta joyda (`homeFor`), bu yerda nusxasi yo'q. */
     navigate(homeFor(role));
     addToast('success', fill(t('app.xush_kelibsiz_x'), name));
+  };
+
+  /* Namoyishda rolni almashtirish — kompyuterdagi ro'yxat ham, telefondagi
+     tugma ham shu yerga keladi. `doctorId` har safar tozalanadi: aks holda
+     shifokordan egaga qaytganda oldingi shifokorning belgisi qolib ketardi.
+     «Xush kelibsiz» xabari yo'q: telefonda u «Keyingisini chaqirish»
+     tugmasini to'sardi, kim ekani esa almashtirgichning o'zida turadi. */
+  const switchDemoRole = (who: DemoRoleProfile) => {
+    const name = who.name ?? t(who.labelKey);
+    auth.setSession({
+      role: who.role, name, clinicId: 'demo-clinic-1',
+      username: 'demo', token: 'demo-token', isDemo: true,
+      ...(who.doctorId ? { doctorId: who.doctorId } : {}),
+    } as any);
+    setUserRole(who.role);
+    setUserName(name);
+    setDoctorId(who.doctorId ?? '');
+    navigate(homeFor(who.role, accessControl));
   };
 
   const handleLogout = () => {
@@ -1573,6 +1581,7 @@ const sinceDate = (n: number) => formatDateToISO(new Date(Date.now() - n * 86400
           </p>
           <p className="text-[11px] font-medium text-faint truncate">{currentClinic?.name || 'XClinic'}</p>
         </div>
+        {IS_DEMO_BUILD && <DemoRoleButton value={userRole} onChange={switchDemoRole} />}
       </div>
 
       {/* ─── TELEFON: chekka menyu ──────────────────────────────── */}
@@ -1907,25 +1916,7 @@ const sinceDate = (n: number) => formatDateToISO(new Date(Date.now() - n * 86400
               Faqat namoyish nusxasida. Klinikaga tarqatiladigan bundle'da
               bu tugma umuman yo'q. */}
           {IS_DEMO_BUILD && (
-            <select
-              aria-label="Demo: rol"
-              value={userRole}
-              onChange={(e) => {
-                const r = e.target.value as UserRole;
-                const who = DEMO_ROLE_PROFILES[r];
-                auth.setSession({
-                  role: r, name: who.name, clinicId: 'demo-clinic-1',
-                  username: 'demo', token: 'demo-token', isDemo: true,
-                  ...(who.doctorId ? { doctorId: who.doctorId } : {}),
-                } as any);
-                handleLogin(r, who.name, 'demo-clinic-1', who.doctorId);
-              }}
-              className="h-10 px-3 text-xs font-semibold rounded-xl border border-line bg-surface text-muted"
-            >
-              {Object.entries(DEMO_ROLE_PROFILES).map(([role, who]) => (
-                <option key={role} value={role}>{who.label}</option>
-              ))}
-            </select>
+            <DemoRoleSelect value={userRole} onChange={switchDemoRole} />
           )}
 
         </div>

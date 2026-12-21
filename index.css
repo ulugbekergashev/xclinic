@@ -528,6 +528,12 @@ body {
   animation: fadeIn 0.2s ease-out;
 }
 
+/* Telefonda pastdan chiqadigan oyna va uning orqa foni */
+@keyframes sheetIn { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@keyframes backdropIn { from { opacity: 0; } to { opacity: 1; } }
+.sheet-in { animation: sheetIn 0.28s cubic-bezier(0.16, 1, 0.3, 1); }
+.backdrop-in { animation: backdropIn 0.2s ease-out; }
+
 /* ═══════════════════════════════════════════════════════════════════════════
    KLAVIATURA FOKUSI (S4.2, audit B-15)
 

@@ -3261,6 +3261,14 @@ export const translations = {
     'dashboard.selectedPeriod': 'TANLANGAN DAVR',
     'header.search': 'Bemor yoki shifokor...',
     'app.install': 'Ilovani o\'rnatish',
+    'demorole.title': 'Kim sifatida ko\'ramiz?',
+    'demorole.sub': 'Rolni tanlang — menyu va ekranlar o\'zgaradi',
+    'demorole.owner': 'Ega',
+    'demorole.ownerHint': 'Kassa, hisobot, xodimlar, sozlamalar',
+    'demorole.doctorHint': 'O\'z navbati, bemor kartasi, retsept',
+    'demorole.receptionHint': 'Yangi qabul, navbat, to\'lov, kalendar',
+    'demorole.labHint': 'Tahlillar va natijalarni kiritish',
+    'demorole.nurseHint': 'Palatalar, yotgan bemorlar',
 
     // Calendar
     'calendar.title': 'Kalendar',
@@ -7117,6 +7125,14 @@ export const translations = {
     'dashboard.selectedPeriod': 'ВЫБРАННЫЙ ПЕРИОД',
     'header.search': 'Пациент или врач...',
     'app.install': 'Установить приложение',
+    'demorole.title': 'От чьего лица смотрим?',
+    'demorole.sub': 'Выберите роль — меню и экраны изменятся',
+    'demorole.owner': 'Владелец',
+    'demorole.ownerHint': 'Касса, отчёты, сотрудники, настройки',
+    'demorole.doctorHint': 'Своя очередь, карта пациента, рецепт',
+    'demorole.receptionHint': 'Новый приём, очередь, оплата, календарь',
+    'demorole.labHint': 'Анализы и ввод результатов',
+    'demorole.nurseHint': 'Палаты, лежачие пациенты',
 
     // Calendar
     'calendar.title': 'Календарь',
