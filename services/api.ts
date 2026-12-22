@@ -1754,6 +1754,9 @@ const demoVisitCharges = (visitId: string) => {
    bog'lanmasa bemor kartasidagi varaqda yozilgan narsa ko'rinmasdi:
    «tahlil buyurdim — hech narsa o'zgarmadi». Har safar YANGI obyekt
    qaytadi, ya'ni ekran o'zgarishni ko'radi. */
+/* «Davomi» (backend/continuation.ts) — demoda: puli yozilmaydigan qayd.
+   Sessiya davomida yashaydi, `DEMO_CHARGES` bilan bir xil. */
+const DEMO_CONTINUATIONS: NonNullable<Visit['procedures']> = [];
 const demoVisitFull = (v: Visit): Visit => ({
     ...v,
     /* Server `GET /visits` shakli (2026-11-26): faol allergiyalar va qabullar soni —
@@ -1765,9 +1768,16 @@ const demoVisitFull = (v: Visit): Visit => ({
     } as any : v.patient,
     department: DEMO_DEPARTMENTS.find(d => d.id === v.departmentId),
     diagnoses: DEMO_DIAGNOSES.filter(d => d.visitId === v.id),
-    procedures: DEMO_CHARGES
-        .filter(c => c.visitId === v.id && c.source === 'Service' && c.status !== 'Cancelled')
-        .map(c => ({ id: c.id, visitId: v.id, procedureName: c.name, finalPrice: c.total }) as NonNullable<Visit['procedures']>[number]),
+    procedures: [
+        ...DEMO_CHARGES
+            .filter(c => c.visitId === v.id && c.source === 'Service' && c.status !== 'Cancelled')
+            .map(c => ({
+                id: c.id, visitId: v.id, procedureName: c.name, finalPrice: c.total,
+                serviceId: c.sourceId != null ? Number(c.sourceId) : undefined, createdAt: c.createdAt,
+            }) as NonNullable<Visit['procedures']>[number]),
+        /* «Davomi» — kassaga qator tushmaydi, shuning uchun alohida ro'yxat */
+        ...DEMO_CONTINUATIONS.filter(p => p.visitId === v.id),
+    ],
     labOrders: DEMO_LAB_ORDERS.filter(o => o.visitId === v.id),
     studies: DEMO_STUDIES.filter(s => s.visitId === v.id),
     prescriptions: DEMO_PRESCRIPTIONS.filter(p => p.visitId === v.id),
@@ -2924,9 +2934,12 @@ export const api = {
         /** Ism, familiya, telefon yoki JSHSHIR bo'yicha qidiruv (kamida 2 belgi) */
         search: (q: string) => {
             if (isDemoMode()) {
-                const s = q.toLowerCase();
-                return Promise.resolve(DEMO_PATIENTS.filter(p =>
-                    `${p.firstName} ${p.lastName} ${p.phone}`.toLowerCase().includes(s)));
+                /* Har so'z alohida: «Familiya Ism» ham, «Ism Familiya» ham topadi (server kabi) */
+                const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+                return Promise.resolve(DEMO_PATIENTS.filter(p => {
+                    const hay = `${p.firstName} ${p.lastName} ${p.phone}`.toLowerCase();
+                    return words.every(w => hay.includes(w));
+                }));
             }
             return fetchJson<Patient[]>(`/patients/search?q=${encodeURIComponent(q)}`);
         },
@@ -4229,8 +4242,31 @@ export const api = {
             return fetchJson<Visit>('/visits', { method: 'POST', body: JSON.stringify(data) });
         },
         // Qabulga xizmat qo'shish — narx shu orqali kassaga tushadi
-        addProcedure: (visitId: string, data: { serviceId?: number; procedureName?: string; price?: number; discount?: number; notes?: string; doctorId?: string; doctorName?: string; teeth?: number[] }) =>
+        addProcedure: (visitId: string, data: { serviceId?: number; procedureName?: string; price?: number; discount?: number; notes?: string; doctorId?: string; doctorName?: string; teeth?: number[]; continuationOf?: string }) =>
             isDemoMode() ? (() => {
+                /* Davomi — serverdagi qoida bilan bir xil (`backend/continuation.ts`) */
+                if (data.continuationOf) {
+                    const visit = DEMO_VISITS.find(v => v.id === visitId);
+                    const prior = DEMO_CHARGES.find(c => c.id === data.continuationOf && c.source === 'Service' && c.status !== 'Cancelled');
+                    const priorVisit = prior ? DEMO_VISITS.find(v => v.id === prior.visitId) : undefined;
+                    if (!visit || !prior || !priorVisit || priorVisit.patientId !== visit.patientId || prior.visitId === visitId
+                        || !(prior.total > 0) || Number(prior.sourceId) !== Number(data.serviceId)) {
+                        return Promise.reject(Object.assign(new Error("Davomi faqat oldin puli yozilgan o'sha xizmatga bo'ladi"), { data: { code: 'BAD_CONTINUATION' } }));
+                    }
+                    const svcC = DEMO_SERVICES.find(x => Number(x.id) === Number(data.serviceId));
+                    const teethC = [...new Set(data.teeth || [])].sort((a, b) => a - b);
+                    /* Tish tanlanmasa — oldingi ishning nomi (unda tishlar bor), server bilan bir xil */
+                    const baseC = teethC.length ? (svcC?.name || 'Xizmat') : prior.name;
+                    const [y, m, d] = priorVisit.date.split('-');
+                    const row = {
+                        id: demoId('demo-cont'), visitId, serviceId: Number(data.serviceId),
+                        procedureName: `${teethC.length ? `${baseC} (tish ${teethC.join(', ')})` : baseC} — davomi (${d}.${m}.${y})`,
+                        basePrice: 0, discount: 0, finalPrice: 0, status: 'Completed',
+                        doctorId: visit.doctorId || '', doctorName: visit.doctorName || '', createdAt: demoNow(),
+                    } as NonNullable<Visit['procedures']>[number];
+                    DEMO_CONTINUATIONS.push(row);
+                    return demoWrote<any>(row);
+                }
                 /* Qabulga xizmat qo'shilsa, hisob qatori ham paydo bo'ladi —
                    registraturadagi «Keldi» dan keyin kassada ish ko'rinishi
                    uchun. Aks holda zanjir yarim yo'lda uzilardi. */
@@ -4269,6 +4305,8 @@ export const api = {
                 /* `addProcedure` hisob qatorini yaratadi — o'chirish ham
                    o'sha qatorni olib tashlashi kerak, aks holda qo'shilgan
                    xizmat kassada abadiy osilib qoladi. */
+                const ci = DEMO_CONTINUATIONS.findIndex(p => p.id === procedureId);
+                if (ci !== -1) DEMO_CONTINUATIONS.splice(ci, 1);
                 const i = DEMO_CHARGES.findIndex(c => c.id === procedureId);
                 if (i !== -1) {
                     if ((DEMO_CHARGES[i].paidAmount || 0) > 0) {
@@ -5671,19 +5709,31 @@ export const api = {
             return fetchJson<{ success: true }>(`/hr/adjustments/${adjustmentId}`, { method: 'DELETE' });
         },
 /* Ulushni oy ichida berish (2026-12-16) — summa serverda hisoblanadi */
-        sharePayout: (doctorId: string, data: { method?: string } = {}) => {
+        /** `parts` — bo'lib berish (2026-12-22): [{ method, amount }], yig'indisi
+         *  aynan beriladigan summa. Server tekshiradi (`splitShareParts`). */
+        sharePayout: (doctorId: string, data: { method?: string; parts?: { method: string; amount: number }[] } = {}) => {
             if (isDemoMode()) {
                 const d = DEMO_DOCTORS.find(x => x.id === doctorId);
                 const row = d ? demoShareRow(d, demoToday().slice(0, 7)) : null;
                 if (!row || !(row.payableNow > 0)) return Promise.reject({ data: { error: "Hozircha beriladigan ulush yo'q", code: 'NOTHING_TO_PAY' } });
-                const expense: any = {
-                    id: demoId('demo-exp'), date: demoToday(), amount: row.payableNow, category: 'DoctorShare',
-                    title: `${row.name} — ulush (${demoToday()})`, method: data.method || 'Cash',
-                    doctorId, status: 'Approved', sharePayout: true,
-                };
-                DEMO_EXPENSES.push(expense);
+                const parts = (data.parts || [{ method: data.method || 'Cash', amount: row.payableNow }])
+                    .map(p => ({ method: p.method, amount: Math.round(Number(p.amount) || 0) }))
+                    .filter(p => p.amount > 0);
+                const sum = parts.reduce((s, p) => s + p.amount, 0);
+                if (!parts.length || sum !== Math.round(row.payableNow)) {
+                    return Promise.reject({ data: { error: `Qismlar yig'indisi beriladigan summaga teng bo'lishi kerak`, code: 'BAD_PARTS' } });
+                }
+                const made = parts.map((p, k) => {
+                    const expense: any = {
+                        id: demoId('demo-exp'), date: demoToday(), amount: p.amount, category: 'DoctorShare',
+                        title: `${row.name} — ulush (${demoToday()})`, method: p.method,
+                        doctorId, status: 'Approved', sharePayout: true,
+                    };
+                    DEMO_EXPENSES.push(expense);
+                    return { expense, payout: { id: expense.id, amount: p.amount, method: p.method, seq: row.paidDailyCount + 1 + k } };
+                });
                 saveDemoData();
-                return demoRead<any>({ expense, payout: { id: expense.id, amount: expense.amount, seq: row.paidDailyCount + 1 } });
+                return demoRead<any>({ ...made[0], parts: made, amount: sum });
             }
             return fetchJson<any>(`/hr/doctors/${doctorId}/share-payout`, {
                 method: 'POST', body: JSON.stringify(data),

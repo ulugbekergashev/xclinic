@@ -9,6 +9,7 @@ import { formatNumber } from '../../utils/format';
 import { pickableDoctors } from '../DoctorPicker';
 import { ChipButton, PickerBox, inputCls } from './sheetParts';
 import { ToothPicker } from './ToothPicker';
+import { PriorWork, priorDate } from '../../utils/continuation';
 
 /* Varaqdagi «+» ostida ochiladigan tanlovlar: tahlil, tekshiruv, boshqa
    shifokor, dori, xizmat. Har biri o'z maydonlarini o'zi ushlaydi va tayyor
@@ -407,25 +408,84 @@ const PriceTiles: React.FC<{
     );
 };
 
+/* «DAVOMI» SO'ROVI (klinika, 2026-12-22): bu bemorga shu xizmatning puli
+   oldin yozilgan — koronka o'lchami olingan, endi sementlash. Ikki tugma:
+   «Davomi» — ish yoziladi, kassaga qo'shilmaydi; «Yangi ish» — narxi bilan. */
+const PRIOR_SHOWN = 3;
+const PriorChoice: React.FC<{
+    service: Service; prior: PriorWork[]; busy: boolean;
+    onContinue: (procedureId: string) => void; onNew: () => void; onCancel: () => void;
+}> = ({ service, prior, busy, onContinue, onNew, onCancel }) => {
+    const { t } = useLanguage();
+    return (
+        <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-900/10 p-3 space-y-3"
+            role="group" aria-label={t('visit.priorTitle')}>
+            <div>
+                <p className="text-sm font-bold text-ink">{t('visit.priorTitle')}</p>
+                <p className="text-xs text-muted">{t('visit.priorHint')}</p>
+            </div>
+            <div className="space-y-2">
+                {prior.slice(0, PRIOR_SHOWN).map(p => (
+                    <button key={p.procedureId} type="button" disabled={busy} onClick={() => onContinue(p.procedureId)}
+                        className="w-full text-left rounded-xl border border-primary-300 dark:border-primary-700 bg-surface px-3 py-2.5 hover:border-primary-500 hover:bg-primary-50 dark:hover:bg-primary-900/20 disabled:opacity-50 transition-colors">
+                        <span className="block text-sm font-bold text-primary-700 dark:text-primary-300">{t('visit.priorContinue')}</span>
+                        <span className="block text-xs text-muted">
+                            {priorDate(p.date)} · {p.name} · <span className="tabular-nums">{formatNumber(p.price)} {t('ui.som')}</span>
+                        </span>
+                    </button>
+                ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+                <button type="button" disabled={busy} onClick={onNew}
+                    className="px-3 py-2 rounded-xl border border-line bg-surface text-sm font-semibold text-ink hover:bg-canvas disabled:opacity-50">
+                    {fill(t('visit.priorNew'), `${formatNumber(service.price)} ${t('ui.som')}`)}
+                </button>
+                <button type="button" onClick={onCancel} className="px-2 py-2 text-sm text-muted hover:text-ink">
+                    {t('common.cancel')}
+                </button>
+            </div>
+        </div>
+    );
+};
+
 /** Xizmat — bitta bosishda qo'shiladi. Stomatologiyada (`perTooth`)
- *  avval tish xaritasi: narx tishlar soniga ko'payadi. */
+ *  avval tish xaritasi: narx tishlar soniga ko'payadi. Bemorga shu xizmat
+ *  oldin puli bilan yozilgan bo'lsa (`priorFor`) — avval «Davomi» so'rovi. */
 export const ServicePicker: React.FC<{
-    services: Service[]; busy: boolean; onAdd: (serviceId: number, teeth?: number[]) => void;
+    services: Service[]; busy: boolean;
+    onAdd: (serviceId: number, teeth?: number[], continuationOf?: string) => void;
     perTooth?: boolean;
-}> = ({ services, busy, onAdd, perTooth }) => {
+    priorFor?: (serviceId: number) => Promise<PriorWork[]>;
+}> = ({ services, busy, onAdd, perTooth, priorFor }) => {
     const { t } = useLanguage();
     const [toothFor, setToothFor] = useState<Service | null>(null);
-    return (
-        <PickerBox title={t('visit.addService')}>
-            {services.length === 0
-                ? <p className="text-sm text-muted">{t('visit.svcEmpty')}</p>
-                : toothFor
-                    ? <ToothPicker service={toothFor} busy={busy} onCancel={() => setToothFor(null)}
-                        onAdd={teeth => { if (toothFor.id !== undefined) onAdd(toothFor.id, teeth); setToothFor(null); }} />
-                    : <PriceTiles services={services} busy={busy} onPick={s => {
-                        if (s.id === undefined) return;
-                        if (perTooth) setToothFor(s); else onAdd(s.id);
-                    }} />}
-        </PickerBox>
-    );
+    const [askFor, setAskFor] = useState<{ service: Service; prior: PriorWork[] } | null>(null);
+    const [checking, setChecking] = useState(false);
+    const proceed = (s: Service) => {
+        if (s.id === undefined) return;
+        if (perTooth) setToothFor(s); else onAdd(s.id);
+    };
+    const pick = async (s: Service) => {
+        if (s.id === undefined) return;
+        if (!priorFor) { proceed(s); return; }
+        setChecking(true);
+        const prior = await priorFor(s.id).catch(() => [] as PriorWork[]);
+        setChecking(false);
+        if (prior.length) setAskFor({ service: s, prior }); else proceed(s);
+    };
+    const body = () => {
+        if (services.length === 0) return <p className="text-sm text-muted">{t('visit.svcEmpty')}</p>;
+        if (askFor) return (
+            <PriorChoice service={askFor.service} prior={askFor.prior} busy={busy}
+                onCancel={() => setAskFor(null)}
+                onNew={() => { const s = askFor.service; setAskFor(null); proceed(s); }}
+                onContinue={id => { if (askFor.service.id !== undefined) onAdd(askFor.service.id, undefined, id); setAskFor(null); }} />
+        );
+        if (toothFor) return (
+            <ToothPicker service={toothFor} busy={busy} onCancel={() => setToothFor(null)}
+                onAdd={teeth => { if (toothFor.id !== undefined) onAdd(toothFor.id, teeth); setToothFor(null); }} />
+        );
+        return <PriceTiles services={services} busy={busy || checking} onPick={s => { void pick(s); }} />;
+    };
+    return <PickerBox title={t('visit.addService')}>{body()}</PickerBox>;
 };

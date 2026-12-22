@@ -9,6 +9,8 @@ import { toast } from '../services/toast';
 import { Plus, Loader2 } from 'lucide-react';
 import { useLanguage, fill } from '../context/LanguageContext';
 import { DoctorPicker } from './DoctorPicker';
+import { PriorWork, priorDate, priorWorkLoader } from '../utils/continuation';
+import { formatNumber } from '../utils/format';
 
 /* ─────────────────────────────────────────────────────────────────────────────
    YOZUV FORMASI — YAGONA.
@@ -69,6 +71,22 @@ export const AppointmentFormModal: React.FC<Props> = ({
     const isEdit = !!appointment;
     const [form, setForm] = useState({ ...emptyForm });
     const [saving, setSaving] = useState(false);
+    /* «DAVOMI» (klinika, 2026-12-22): bemorga shu xizmat oldin puli bilan
+       yozilgan bo'lsa — registrator belgilaydi, kelganda kassaga qo'shilmaydi.
+       `contOf` — oldingi ish; bo'sh — yangi ish (narxi bilan). */
+    const [prior, setPrior] = useState<PriorWork[]>([]);
+    const [contOf, setContOf] = useState('');
+    const loadPrior = useMemo(() => priorWorkLoader(form.patientId), [form.patientId]);
+    useEffect(() => {
+        if (!isOpen || !form.patientId || !form.serviceId) { setPrior([]); return; }
+        let live = true;
+        loadPrior(Number(form.serviceId)).then(list => {
+            if (!live) return;
+            setPrior(list);
+            setContOf(c => (list.some(p => p.procedureId === c) ? c : ''));
+        });
+        return () => { live = false; };
+    }, [isOpen, loadPrior, form.patientId, form.serviceId]);
 
     useEffect(() => {
         if (!isOpen) return;
@@ -84,7 +102,9 @@ export const AppointmentFormModal: React.FC<Props> = ({
                 duration: appointment.duration || 60,
                 notes: appointment.notes || '',
             });
+            setContOf(appointment.continuationOf || '');
         } else {
+            setContOf('');
             setForm({
                 ...emptyForm,
                 patientId: patient?.id || '',
@@ -107,7 +127,9 @@ export const AppointmentFormModal: React.FC<Props> = ({
             type: svc?.name || '',
             duration: svc?.duration || f.duration,
         }));
+        setContOf('');
     };
+    const continuationOf = prior.length && contOf ? contOf : null;
 
     const submit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -131,6 +153,8 @@ export const AppointmentFormModal: React.FC<Props> = ({
                 time: form.time,
                 duration: Number(form.duration),
                 notes: form.notes,
+                /* Tahrirda doim yuboriladi: `null` — belgi yechiladi */
+                ...(continuationOf || isEdit ? { continuationOf } : {}),
                 ...(force ? { force: true } : {}),
             };
             if (isEdit && appointment) await onUpdate?.(appointment.id, payload);
@@ -184,7 +208,7 @@ export const AppointmentFormModal: React.FC<Props> = ({
                                 label={t('calendar.patient')}
                                 options={patients.map(p => ({ value: p.id, label: formatFullName(p) }))}
                                 value={form.patientId}
-                                onChange={(val) => setForm(f => ({ ...f, patientId: val }))}
+                                onChange={(val) => { setForm(f => ({ ...f, patientId: val })); setContOf(''); }}
                             />
                         </div>
                         {/* Oddiy tugma: `Button` ning `px-5` i 40px kenglikni
@@ -236,6 +260,31 @@ export const AppointmentFormModal: React.FC<Props> = ({
                     <Input label={t('calendar.duration')} type="number" value={form.duration}
                         onChange={e => setForm(f => ({ ...f, duration: Number(e.target.value) }))} />
                 </div>
+
+                {prior.length > 0 && (
+                    <fieldset className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-900/10 p-3 space-y-2">
+                        <legend className="px-1 text-sm font-bold text-ink">{t('visit.priorTitle')}</legend>
+                        {prior.slice(0, 3).map(p => (
+                            <label key={p.procedureId} className="flex items-start gap-2 text-sm text-ink cursor-pointer">
+                                <input type="radio" name="appt-cont" className="mt-1 accent-primary-600"
+                                    checked={contOf === p.procedureId} onChange={() => setContOf(p.procedureId)} />
+                                <span>
+                                    <span className="font-semibold">{t('visit.priorContinue')}</span>
+                                    <span className="block text-xs text-muted">
+                                        {priorDate(p.date)} · {p.name} · {formatNumber(p.price)} {t('ui.som')}
+                                    </span>
+                                </span>
+                            </label>
+                        ))}
+                        <label className="flex items-start gap-2 text-sm text-ink cursor-pointer">
+                            <input type="radio" name="appt-cont" className="mt-1 accent-primary-600"
+                                checked={!contOf} onChange={() => setContOf('')} />
+                            <span className="font-semibold">
+                                {fill(t('visit.priorNew'), `${formatNumber(services.find(s => String(s.id) === form.serviceId)?.price || 0)} ${t('ui.som')}`)}
+                            </span>
+                        </label>
+                    </fieldset>
+                )}
 
                 <div className="grid grid-cols-2 gap-4">
                     <Input label={t('calendar.date')} type="date" value={form.date}

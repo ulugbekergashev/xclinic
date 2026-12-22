@@ -491,6 +491,30 @@ async function dailyShare(token: string) {
     ok('xodim kartasida ikki berish va jami 60 000', card?.share?.payouts?.length === 2 && card?.share?.dailyPaid === 60000 && card?.isCurrent === true,
         JSON.stringify(card?.share || {}).slice(0, 160));
 
+    /* BO'LIB BERISH (klinika, 2026-12-22): «qaysidir qismini Click, qaysidir
+       qismini naqd». Har qism — alohida xarajat, yashikdan faqat naqd ayriladi. */
+    const day = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+    const cashOut = async () => Number((await api('GET', `/cash-register/expected?date=${day}`)).data?.sources?.cashExpense) || 0;
+    await payService(svc2?.id);
+    const cashBefore = await cashOut();
+    const badSum = await api('POST', `/hr/doctors/${doc.id}/share-payout`, { parts: [{ method: 'Cash', amount: 5000 }, { method: 'Click', amount: 5000 }] });
+    ok("qismlar yig'indisi summaga teng emas — rad (400 BAD_PARTS)", badSum.status === 400 && badSum.data?.code === 'BAD_PARTS', `status: ${badSum.status}`);
+    const badMethod = await api('POST', `/hr/doctors/${doc.id}/share-payout`, { parts: [{ method: 'Gold', amount: 20000 }] });
+    ok("noma'lum usul — rad (400)", badMethod.status === 400, `status: ${badMethod.status}`);
+    const split = await api('POST', `/hr/doctors/${doc.id}/share-payout`, { parts: [{ method: 'Cash', amount: 5000 }, { method: 'Click', amount: 15000 }] });
+    const sp = split.data?.parts || [];
+    ok('naqd 5 000 + Click 15 000 — ikki xarajat, ikki berish',
+        split.status === 201 && sp.length === 2 && sp[0]?.expense?.method === 'Cash' && sp[1]?.expense?.method === 'Click'
+            && sp[1]?.expense?.amount === 15000 && sp[0]?.payout?.seq === 3 && sp[1]?.payout?.seq === 4,
+        `status: ${split.status}, ${JSON.stringify(split.data).slice(0, 200)}`);
+    const cashAfter = await cashOut();
+    ok('kassa yashigidan faqat naqd qismi (5 000) ayrildi', cashAfter - cashBefore === 5000, `oldin ${cashBefore}, keyin ${cashAfter}`);
+    const card2 = (await api('GET', `/hr/staff/DOCTOR/${doc.id}/month?period=${now}`)).data;
+    ok("kartada 4 berish, jami 80 000, qoldiq nol, Click ko'rinadi",
+        card2?.share?.payouts?.length === 4 && card2?.share?.dailyPaid === 80000 && card2?.share?.payableNow === 0
+            && (card2?.share?.payouts || []).some((p: any) => p.method === 'Click'),
+        JSON.stringify(card2?.share || {}).slice(0, 200));
+
     const today = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
     const run = await api('POST', '/payroll/runs', { periodFrom: today, periodTo: today });
     ok("oy ichida berilgan oyga eski vedomost yaratilmaydi (409)", run.status === 409, `status: ${run.status}, ${JSON.stringify(run.data).slice(0, 120)}`);

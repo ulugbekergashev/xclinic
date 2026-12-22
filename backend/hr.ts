@@ -214,6 +214,39 @@ export async function doctorMonthShare(
     };
 }
 
+/** Ulush qaysi usullar bilan beriladi — xarajat usullari bilan bir xil
+ *  (`utils/paymentMethods.ts`, EXPENSE_PAYMENT_METHODS). */
+export const SHARE_PAYOUT_METHODS = ['Cash', 'Card', 'Click', 'Transfer'] as const;
+
+/** Bo'lib berish (2026-12-22). `parts` bo'lmasa — bitta usul, butun summa.
+ *  Bo'lsa: har qism musbat butun so'm, usul ro'yxatda, bir usul bir marta,
+ *  yig'indi aynan `total`. Nol qismlar tashlab yuboriladi. */
+export function splitShareParts(body: any, total: number):
+    { list: { method: string; amount: number }[] } | { error: string } {
+    const want = som(total);
+    const known = (m: unknown) => (SHARE_PAYOUT_METHODS as readonly string[]).includes(String(m));
+    if (!Array.isArray(body?.parts)) {
+        const method = String(body?.method || 'Cash');
+        if (!known(method)) return { error: "To'lov usuli noto'g'ri" };
+        return { list: [{ method, amount: want }] };
+    }
+    const list: { method: string; amount: number }[] = [];
+    for (const p of body.parts) {
+        const amount = som(Number(p?.amount) || 0);
+        if (amount < 0) return { error: "Summa manfiy bo'lishi mumkin emas" };
+        if (amount === 0) continue;
+        if (!known(p?.method)) return { error: "To'lov usuli noto'g'ri" };
+        if (list.some(x => x.method === p.method)) return { error: 'Bir usul ikki marta yozilgan' };
+        list.push({ method: String(p.method), amount });
+    }
+    if (!list.length) return { error: 'Summa kiritilmagan' };
+    const sum = som(list.reduce((s, x) => s + x.amount, 0));
+    if (sum !== want) {
+        return { error: `Qismlar yig'indisi ${sum.toLocaleString('ru-RU')} so'm — beriladigan summa ${want.toLocaleString('ru-RU')} so'm bo'lishi kerak` };
+    }
+    return { list };
+}
+
 export function registerHrRoutes(app: express.Express, deps: Deps) {
     const { prisma, authenticateToken: auth, getScopedClinicId } = deps;
 
@@ -829,7 +862,13 @@ export function registerHrRoutes(app: express.Express, deps: Deps) {
             return res.status(400).json({ error: "Hozircha beriladigan ulush yo'q", code: 'NOTHING_TO_PAY' });
         }
 
-        const method = String(req.body?.method || 'Cash');
+        /* BO'LIB BERISH (2026-12-22, klinika: «qaysidir qismi Click qilib beramiz,
+           qaysidir qismi naqd»). `parts` — [{ method, amount }], yig'indisi
+           aynan beriladigan summa: kam ham, ko'p ham emas. Har qism — alohida
+           xarajat, ya'ni kassadan faqat NAQD qismi ayriladi. `parts` kelmasa —
+           avvalgidek bitta usul bilan hammasi. */
+        const parts = splitShareParts(req.body, amount);
+        if ('error' in parts) return res.status(400).json({ error: parts.error, code: 'BAD_PARTS' });
         const user = (req as any).user;
         const name = fullName(staff);
 
@@ -841,27 +880,34 @@ export function registerHrRoutes(app: express.Express, deps: Deps) {
                 });
                 // Hisobdan keyin boshqa kompyuterdan berilgan — summa eskirgan
                 if (som(agg._sum.amount || 0) !== som(share?.dailyPaid || 0)) return null;
-                const expense = await tx.expense.create({
-                    data: {
-                        clinicId,
-                        date: tashkentDateStr(),
-                        amount,
-                        category: 'DoctorShare',
-                        title: `${name} — ulush (${tashkentDateStr()})`,
-                        method,
-                        doctorId: staff.id,
-                        departmentId: staff.departmentId || null,
-                    },
-                });
-                const payout = await tx.doctorSharePayout.create({
-                    data: {
-                        clinicId, doctorId: staff.id, period,
-                        seq: (agg._count?._all || 0) + 1,
-                        amount, method, expenseId: expense.id,
-                        paidByName: user?.name || null,
-                    },
-                });
-                return { expense, payout };
+                const made: { expense: any; payout: any }[] = [];
+                let seq = agg._count?._all || 0;
+                for (const part of parts.list) {
+                    seq += 1;
+                    const expense = await tx.expense.create({
+                        data: {
+                            clinicId,
+                            date: tashkentDateStr(),
+                            amount: part.amount,
+                            category: 'DoctorShare',
+                            title: `${name} — ulush (${tashkentDateStr()})`,
+                            method: part.method,
+                            doctorId: staff.id,
+                            departmentId: staff.departmentId || null,
+                        },
+                    });
+                    const payout = await tx.doctorSharePayout.create({
+                        data: {
+                            clinicId, doctorId: staff.id, period, seq,
+                            amount: part.amount, method: part.method, expenseId: expense.id,
+                            paidByName: user?.name || null,
+                        },
+                    });
+                    made.push({ expense, payout });
+                }
+                /* Javob shakli avvalgidek (`expense`, `payout` — birinchisi),
+                   `parts` — hammasi */
+                return { ...made[0], parts: made, amount };
             });
             if (!result) {
                 return res.status(409).json({ error: "Shu orada ulush berildi — sahifani yangilab, qayta urinib ko'ring" });

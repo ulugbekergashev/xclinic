@@ -68,6 +68,7 @@ app.get('/health', (req, res) => res.status(200).send('OK'));
 
 // Load everything else
 import { registerMultiprofileRoutes } from './multiprofile';
+import { checkPriorWork } from './continuation';
 import { registerBillingRoutes, createCharge, findBalanceMismatches, payStateBySource, applyChargePayment } from './billing';
 import { registerInventoryRoutes } from './inventory';
 import { registerPatientMergeRoutes } from './patientMerge';
@@ -2803,11 +2804,18 @@ app.get('/api/patients/search', authenticateToken, async (req, res) => {
         // Telefon turli ko'rinishda saqlangan bo'lishi mumkin (+998, bo'shliq,
         // qavs) — raqamlarni ajratib, shu bo'yicha ham qidiramiz.
         const digits = q.replace(/\D/g, '');
+        /* TO'LIQ ISM (2026-12-22): «Kasonkin Viktor» — ilgari hech narsa
+           topmasdi, chunki butun qator bitta maydonda qidirilardi. Endi har
+           so'z ism yoki familiyada bo'lishi kerak — tartibi farqsiz. */
+        const words = q.split(/\s+/).filter(Boolean).slice(0, 4);
 
         const patients = await prisma.patient.findMany({
             where: {
                 clinicId: clinicId as string,
                 OR: [
+                    ...(words.length > 1 ? [{
+                        AND: words.map(w => ({ OR: [{ firstName: { contains: w } }, { lastName: { contains: w } }] })),
+                    }] : []),
                     { firstName: { contains: q } },
                     { lastName: { contains: q } },
                     { phone: { contains: q } },
@@ -3050,6 +3058,16 @@ app.post('/api/appointments', authenticateToken, async (req, res) => {
             if (!typeSnapshot) typeSnapshot = svc.name;
         }
 
+        /* DAVOMI (0058, `continuation.ts`): bemor kelganda xizmat kassaga
+           qayta yozilmaydi — oldin puli yozilgan ishning keyingi bosqichi. */
+        let continuationOf: string | null = null;
+        if (req.body?.continuationOf) {
+            if (!serviceId) return res.status(400).json({ error: 'Davomi uchun xizmat tanlanishi kerak' });
+            const chk = await checkPriorWork(prisma, { clinicId, patientId, procedureId: req.body.continuationOf, serviceId });
+            if (chk.ok === false) return res.status(chk.status).json({ error: chk.error, code: 'BAD_CONTINUATION' });
+            continuationOf = chk.prior.id;
+        }
+
         /* Shifokorning vaqti bandmi (S2.4). `force: true` bilan baribir
            yozish mumkin — bu loyihadagi mavjud naqsh (bemor dublikatida
            ham shunday): server TO'SMAYDI, TANLOV beradi. Shoshilinch
@@ -3073,6 +3091,7 @@ app.post('/api/appointments', authenticateToken, async (req, res) => {
                 doctorName,
                 type: typeSnapshot,
                 serviceId,
+                continuationOf,
                 date: date,
                 time: time,
                 duration,
@@ -3104,7 +3123,7 @@ app.put('/api/appointments/:id', authenticateToken, async (req, res) => {
         // `clinicId` ATAYLAB ro'yxatda yo'q: ilgari uni o'zgartirish mumkin edi
         // va mavjud yozuvni BOSHQA klinikaga ko'chirib yuborish mumkin bo'lardi.
         // Yozuv qaysi klinikada tug'ilgan bo'lsa, o'sha yerda qoladi.
-        const { patientId, patientName, doctorId, doctorName, type, date, time, duration, status, reminderSent, notes, serviceId } = req.body;
+        const { patientId, patientName, doctorId, doctorName, type, date, time, duration, status, reminderSent, notes, serviceId, continuationOf } = req.body;
 
         // Yozuvni begona bemorga yoki begona shifokorga ulab qo'yish mumkin emas
         if (patientId !== undefined && patientId && !(await assertPatientOwnership(req, res, patientId))) return;
@@ -3172,6 +3191,28 @@ app.put('/api/appointments/:id', authenticateToken, async (req, res) => {
                 updateData.serviceId = svc.id;
                 if (type === undefined) updateData.type = svc.name;
             }
+        }
+
+        /* DAVOMI (0058). Bo'sh — belgini yechish. Xizmat almashtirilib,
+           davomi haqida hech narsa kelmasa — belgi yechiladi: u eski
+           xizmatga tegishli edi. */
+        if (continuationOf !== undefined) {
+            if (!continuationOf) {
+                updateData.continuationOf = null;
+            } else {
+                const svcFinal = updateData.serviceId !== undefined ? updateData.serviceId : beforeAppt?.serviceId;
+                const patientFinal = updateData.patientId !== undefined ? updateData.patientId : beforeAppt?.patientId;
+                if (!svcFinal) return res.status(400).json({ error: 'Davomi uchun xizmat tanlanishi kerak' });
+                const chk = await checkPriorWork(prisma, {
+                    clinicId: beforeAppt?.clinicId || '', patientId: patientFinal,
+                    procedureId: continuationOf, serviceId: svcFinal,
+                });
+                if (chk.ok === false) return res.status(chk.status).json({ error: chk.error, code: 'BAD_CONTINUATION' });
+                updateData.continuationOf = chk.prior.id;
+            }
+        } else if ((updateData.serviceId !== undefined && updateData.serviceId !== beforeAppt?.serviceId)
+            || (updateData.patientId !== undefined && updateData.patientId !== beforeAppt?.patientId)) {
+            updateData.continuationOf = null;
         }
 
         // Update appointment and fetch necessary data for notification

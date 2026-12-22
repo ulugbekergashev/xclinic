@@ -17,6 +17,7 @@ import {
     Percent, ChevronLeft, ChevronRight, Plus, X, Loader2, Check, AlertCircle, Printer,
 } from 'lucide-react';
 import { printSalarySlip } from '../utils/printForms';
+import { SharePayoutDialog, PayoutPart } from '../components/SharePayoutDialog';
 
 /* ─────────────────────────────────────────────────────────────────────────────
    XODIM KARTASI — BITTA ISH JOYI.
@@ -110,6 +111,7 @@ export const StaffCard: React.FC<Props> = ({
     const [adjReason, setAdjReason] = useState('');
     const [adjAmount, setAdjAmount] = useState('');
     const [busy, setBusy] = useState(false);
+    const [giveOpen, setGiveOpen] = useState(false);
 
     const staffRole = (role || 'DOCTOR') as StaffRole;
     const meta = roleMeta(staffRole);
@@ -244,21 +246,17 @@ export const StaffCard: React.FC<Props> = ({
     };
 
     /* Ulushni oy ichida berish (2026-12-16) — summa serverda hisoblanadi */
-    const giveShare = async () => {
+    /* Naqd + Click — oynada bo'linadi (klinika, 2026-12-22) */
+    const giveShare = async (parts: PayoutPart[]) => {
         if (!month?.share) return;
-        const ok = await confirmAction({
-            title: fill(t('doctorshares.giveConfirm'), month.staff?.name || '', formatMoney(month.share.payableNow)),
-            body: t('doctorshares.giveBody'),
-            confirmLabel: t('doctorshares.give'),
-        });
-        if (!ok) return;
         setBusy(true);
         try {
-            await api.hr.sharePayout(id!, { method: 'Cash' });
+            await api.hr.sharePayout(id!, { parts });
             addToast?.('success', fill(t('doctorshares.givenToast'), month.staff?.name || ''));
         } catch (e: any) {
             toast.error(e?.data?.error || e?.message || t('ui.tolab_bolmadi'));
         } finally {
+            setGiveOpen(false);
             await loadMonth();
             setBusy(false);
         }
@@ -647,7 +645,7 @@ export const StaffCard: React.FC<Props> = ({
                                                                     <ul className="mt-0.5 space-y-0.5 text-faint">
                                                                         {(month.share.payouts || []).map((p: any) => (
                                                                             <li key={p.id} className="flex justify-between gap-2 tabular-nums">
-                                                                                <span>{formatDate(p.paidAt)}{p.paidByName ? ` · ${p.paidByName}` : ''}</span>
+                                                                                <span>{formatDate(p.paidAt)}{p.paidByName ? ` · ${p.paidByName}` : ''}{p.method === 'Click' ? ' · Click' : ''}</span>
                                                                                 <span>{formatMoney(p.amount)}</span>
                                                                             </li>
                                                                         ))}
@@ -687,7 +685,7 @@ export const StaffCard: React.FC<Props> = ({
                                                         oy esa yopilganda (fix, bonus, jarima bilan) */}
                                                     {!paid && isDoctor && month.isCurrent && (
                                                         <>
-                                                            <Button className="w-full" onClick={giveShare}
+                                                            <Button className="w-full" onClick={() => setGiveOpen(true)}
                                                                 disabled={busy || !(month.share?.payableNow > 0)}>
                                                                 <Wallet className="w-4 h-4 mr-2" />
                                                                 {t('doctorshares.give')}{month.share?.payableNow > 0 ? ` · ${formatMoney(month.share.payableNow)}` : ''}
@@ -829,6 +827,10 @@ export const StaffCard: React.FC<Props> = ({
                         onStaffChanged?.();
                     }}
                 />
+            )}
+            {isDoctor && month?.share && (
+                <SharePayoutDialog isOpen={giveOpen} name={month.staff?.name || ''} total={Number(month.share.payableNow) || 0}
+                    busy={busy} onClose={() => setGiveOpen(false)} onConfirm={parts => { void giveShare(parts); }} />
             )}
         </div>
     );

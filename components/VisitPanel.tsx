@@ -35,6 +35,7 @@ import { useTreatmentBundles, BundleButtons, BundleBar } from './visit/Treatment
 import { FollowUpPicker } from './visit/FollowUpPicker';
 import { checkDrugAllergy, type AllergyLike } from '../shared/allergyMatch';
 import { isDentalDepartment } from '../shared/teeth';
+import { priorWorkLoader } from '../utils/continuation';
 
 /* ─────────────────────────────────────────────────────────────────────────────
    QABUL VARAG'I — bemor kartasining o'ng ustuni.
@@ -308,6 +309,12 @@ export const VisitPanel: React.FC<Props> = ({
         () => departments.filter(d => d.isActive && (d.type === 'CLINICAL' || d.type === 'DIAGNOSTIC')),
         [departments],
     );
+    /* «Davomi» (2026-12-22): shu bemorning oldin puli yozilgan o'sha xizmati —
+       boshqa qabullaridan. Ro'yxat bir marta olinadi. */
+    const priorFor = useMemo(() => {
+        const load = priorWorkLoader(patient.id);
+        return (serviceId: number) => load(serviceId, visit?.id);
+    }, [patient.id, visit?.id]);
     /* Diagnostika xizmatlari — tekshiruv narxi QO'LDA yozilmasin.
        Ilgari shifokor narxni o'zi kiritardi va u prayslistdan farq qilardi. */
     const diagServices = useMemo(() => {
@@ -443,9 +450,11 @@ export const VisitPanel: React.FC<Props> = ({
         }),
     }), t('visit.rxSaved'));
 
-    const addService = (serviceId: number, teeth?: number[]) => guard(
-        () => api.visits.addProcedure(visit!.id, { serviceId, ...(teeth?.length ? { teeth } : {}) }),
-        t('visit.serviceAdded'), true,
+    const addService = (serviceId: number, teeth?: number[], continuationOf?: string) => guard(
+        () => api.visits.addProcedure(visit!.id, {
+            serviceId, ...(teeth?.length ? { teeth } : {}), ...(continuationOf ? { continuationOf } : {}),
+        }),
+        continuationOf ? t('visit.priorAdded') : t('visit.serviceAdded'), true,
     );
 
     /* BOSHQA SHIFOKORGA YUBORISH. Bemor o'sha bo'limning navbatiga tushadi
@@ -1083,7 +1092,7 @@ export const VisitPanel: React.FC<Props> = ({
             <Modal isOpen={!!panelShown && !isDone} onClose={() => setPanel(null)}
                 title={orderKinds.find(k => k.id === panelShown)?.label || t('visit.addTitle')} className="max-w-2xl">
                 {panelShown === 'rx' && <RxForm key={rxPrefill?.key || 0} initial={rxPrefill?.items} meds={meds} recent={recentRx} busy={busy} onSave={writePrescription} allergies={allergies} />}
-                {panelShown === 'service' && <ServicePicker services={deptServices} busy={busy} onAdd={addService} perTooth={isDentalDepartment(visitDeptName)} />}
+                {panelShown === 'service' && <ServicePicker services={deptServices} busy={busy} onAdd={addService} perTooth={isDentalDepartment(visitDeptName)} priorFor={priorFor} />}
                 {panelShown === 'lab' && <LabPicker tests={labTests} busy={busy} onSend={sendToLab} />}
                 {panelShown === 'study' && <StudyPicker services={ownStudies} more={otherStudies} busy={busy} onSend={sendToDiagnostics} />}
                 {panelShown === 'consult' && (

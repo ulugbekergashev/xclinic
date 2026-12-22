@@ -94,8 +94,11 @@ export async function markAppointmentArrived(
     const svc = appt.serviceId
         ? ctx.services.find(x => Number(x.id) === Number(appt.serviceId))
         : ctx.services.find(x => x.name === appt.type);
+    /* DAVOMI (2026-12-22): yozuvda oldingi ish belgilangan bo'lsa — xizmat
+       qabulga yoziladi, lekin kassaga qo'shilmaydi (`backend/continuation.ts`). */
+    const continuationOf = appt.serviceId && appt.continuationOf ? appt.continuationOf : undefined;
     if (svc) {
-        try { await api.visits.addProcedure(visit.id, { serviceId: Number(svc.id) }); }
+        try { await api.visits.addProcedure(visit.id, { serviceId: Number(svc.id), ...(continuationOf ? { continuationOf } : {}) }); }
         catch { serviceNotFound = true; }
     } else if (appt.type) {
         serviceNotFound = true;

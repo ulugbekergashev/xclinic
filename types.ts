@@ -132,6 +132,9 @@ export interface Appointment {
      bog'lam: prayslistda nom o'zgarsa ham bemor kelganda xizmat topiladi.
      Migratsiya 0034. */
   serviceId?: number | null;
+  /** «Davomi»: oldin puli yozilgan ish (TreatmentProcedure.id) — bemor kelganda
+   *  xizmat kassaga qayta yozilmaydi. Migratsiya 0058. */
+  continuationOf?: string | null;
   /** Serverdan yozuv bemor bilan birga so'ralganda keladi */
   patient?: Patient;
 }

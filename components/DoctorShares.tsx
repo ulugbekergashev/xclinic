@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { Payroll } from '../pages/Payroll';
 import { Doctor } from '../types';
+import { SharePayoutDialog, PayoutPart } from './SharePayoutDialog';
 
 import { useLanguage, fill } from '../context/LanguageContext';
 /* ─────────────────────────────────────────────────────────────────────────────
@@ -68,6 +69,8 @@ export const DoctorShares: React.FC<Props> = ({ doctors = [], clinicId, addToast
     const [data, setData] = useState<any>(null);
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState('');
+    /* «Berish» — Naqd + Click oynasi (klinika, 2026-12-22) */
+    const [giveFor, setGiveFor] = useState<any | null>(null);
     const [showArchive, setShowArchive] = useState(false);
 
     const load = useCallback(async () => {
@@ -84,20 +87,18 @@ export const DoctorShares: React.FC<Props> = ({ doctors = [], clinicId, addToast
 
     useEffect(() => { load(); }, [load]);
 
-    /* Joriy oy: shu paytgacha ishlab topilgani beriladi (summa serverda, 2026-12-16) */
-    const giveOne = async (row: any) => {
-        if (!await confirmAction({
-            title: fill(t('doctorshares.giveConfirm'), row.name, formatMoney(row.payableNow)),
-            body: t('doctorshares.giveBody'),
-            confirmLabel: t('doctorshares.give'),
-        })) return;
+    /* Joriy oy: shu paytgacha ishlab topilgani beriladi (summa serverda, 2026-12-16).
+       Qanchasi naqd, qanchasi Click — oynada bo'linadi (2026-12-22). */
+    const giveOne = async (row: any, parts: PayoutPart[]) => {
         setBusy(row.id);
         try {
-            await api.hr.sharePayout(row.id, { method: 'Cash' });
+            await api.hr.sharePayout(row.id, { parts });
             addToast?.('success', fill(t('doctorshares.givenToast'), row.name));
+            setGiveFor(null);
             await load();
         } catch (e: any) {
             toast.error(e?.data?.error || e?.message || t('ui.tolab_bolmadi'));
+            setGiveFor(null);
             await load();
         } finally {
             setBusy('');
@@ -283,7 +284,7 @@ export const DoctorShares: React.FC<Props> = ({ doctors = [], clinicId, addToast
                                                 </span>
                                             ) : periodOpen && r.payableNow > 0 ? (
                                                 <Button size="sm" variant="secondary"
-                                                    onClick={() => giveOne(r)} disabled={!!busy}>
+                                                    onClick={() => setGiveFor(r)} disabled={!!busy}>
                                                     {busy === r.id
                                                         ? <Loader2 className="w-4 h-4 animate-spin" />
                                                         : <>{t('doctorshares.give')} · {formatMoney(r.payableNow)}</>}
@@ -348,6 +349,10 @@ export const DoctorShares: React.FC<Props> = ({ doctors = [], clinicId, addToast
                     </div>
                 )}
             </div>
+
+            <SharePayoutDialog isOpen={!!giveFor} name={giveFor?.name || ''} total={Number(giveFor?.payableNow) || 0}
+                busy={!!giveFor && busy === giveFor.id}
+                onClose={() => setGiveFor(null)} onConfirm={parts => { if (giveFor) void giveOne(giveFor, parts); }} />
         </div>
     );
 };

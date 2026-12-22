@@ -182,6 +182,9 @@ model Appointment {
   patientReplyAt DateTime?
   /// Qayerdan: "site" | "bot" | NULL (xodim). Migratsiya 0046.
   source       String?
+  /// «Davomi»: oldin puli yozilgan ish (TreatmentProcedure.id) — bemor kelganda
+  /// xizmat kassaga qayta yozilmaydi. Migratsiya 0058, backend/continuation.ts.
+  continuationOf String?
   service      Service?    @relation(fields: [serviceId], references: [id])
   department   Department? @relation(fields: [departmentId], references: [id])
   clinic       Clinic      @relation(fields: [clinicId], references: [id])

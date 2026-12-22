@@ -16,6 +16,7 @@ import { emitEvent } from './events';
 import { validateEncounterField } from '../shared/validation';
 import { checkDrugAllergy, ALLERGY_OVERRIDE_PREFIX } from '../shared/allergyMatch';
 import { parseTeeth } from '../shared/teeth';
+import { checkPriorWork, continuationName } from './continuation';
 import { createCharge, cancelChargesBySource, payStateBySource, unpaidGate, paidChargeWhere, HttpError, writeAuditFor } from './billing';
 import { applyServiceRecipe, procedureTag, reverseMovementTx, withRetry } from './inventory';
 import { chargeBedDays } from './inpatient';
@@ -453,6 +454,37 @@ export function registerMultiprofileRoutes(app: express.Express, deps: Deps) {
         if (teeth === null) return res.status(400).json({ error: "Tish raqami noto'g'ri" });
         const qty = Math.max(1, teeth.length);
         if (teeth.length) name = `${name} (tish ${teeth.join(', ')})`;
+
+        /* DAVOMI (2026-12-22, `continuation.ts`): oldin puli yozilgan ishning
+           keyingi bosqichi. Ish qabulda yoziladi, kassaga qator tushmaydi,
+           retsept bo'yicha material ham qayta chiqmaydi. */
+        if (req.body?.continuationOf) {
+            if (!serviceId) return res.status(400).json({ error: 'Davomi uchun xizmat tanlanishi kerak' });
+            const chk = await checkPriorWork(prisma, {
+                clinicId, patientId: visit.patientId,
+                procedureId: req.body.continuationOf,
+                serviceId: Number(serviceId),
+                excludeVisitId: visit.id,
+            });
+            if (chk.ok === false) return res.status(chk.status).json({ error: chk.error, code: 'BAD_CONTINUATION' });
+            const cont = await prisma.treatmentProcedure.create({
+                data: {
+                    visitId: visit.id,
+                    /* Tish tanlanmasa — oldingi ishning nomi (unda tishlar bor) */
+                    procedureName: continuationName(teeth.length ? name : chk.prior.procedureName, chk.prior),
+                    serviceId: Number(serviceId),
+                    departmentId: visit.departmentId,
+                    basePrice: 0, discount: 0, finalPrice: 0,
+                    notes: notes || `Davomi: «${chk.prior.procedureName}»`,
+                    doctorId: doctorId || visit.doctorId || '',
+                    doctorName: doctorName || visit.doctorName || '',
+                    status: 'Completed',
+                },
+            });
+            emitEvent(clinicId, 'charge.changed', { reason: 'procedure', visitId: visit.id });
+            return res.json(cont);
+        }
+
         const gross = basePrice * qty;
 
         const disc = Number(discount) || 0;
