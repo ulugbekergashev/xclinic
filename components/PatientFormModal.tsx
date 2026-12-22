@@ -8,6 +8,7 @@ import { ChevronDown, Search, Loader2, Plus } from 'lucide-react';
 import { normalizeUzPhone } from '../utils/phone';
 import { validatePatient, formatUzPhone } from '../shared/validation';
 import { DoctorPicker } from './DoctorPicker';
+import type { PatientDraft } from './payment/QuickPatient';
 
 import { useLanguage, tr, fill } from '../context/LanguageContext';
 /* ─────────────────────────────────────────────────────────────────────────────
@@ -67,6 +68,9 @@ interface Props {
      *  `existing` — takror ro'yxatidan MAVJUD karta tanlandi, uni ochish
      *  deyarli har doim to'g'ri; `created` — yangi yozildi. */
     onSaved?: (patient: Patient, kind: 'created' | 'existing' | 'updated') => void;
+    /** Yaratishda oldindan to'ldiriladi — odatda qidiruvga yozilgan matndan
+     *  (`draftFromSearch`): topilmagan ismni registrator ikkinchi marta yozmaydi. */
+    initial?: Partial<PatientDraft>;
 }
 
 const emptyForm = {
@@ -79,7 +83,7 @@ const emptyForm = {
 
 export const PatientFormModal: React.FC<Props> = ({
     isOpen, onClose, patient = null, onCreate, onUpdate,
-    doctors = [], userRole, doctorId, allowPhoto = false, onSaved,
+    doctors = [], userRole, doctorId, allowPhoto = false, onSaved, initial,
 }) => {
     const { t } = useLanguage();
     const isEdit = !!patient;
@@ -94,6 +98,12 @@ export const PatientFormModal: React.FC<Props> = ({
     const [duplicates, setDuplicates] = useState<any[] | null>(null);
     const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
     const isDoctor = userRole === UserRole.DOCTOR;
+    /* Oyna ochilishi bilan yozish mumkin: kursor birinchi BO'SH maydonda
+       (qidiruvdan ism kelgan bo'lsa — telefonda). */
+    const focusField = isEdit ? null
+        : !initial?.lastName ? 'lastName'
+        : !initial?.firstName ? 'firstName'
+        : 'phone';
 
     /* Oyna ochilganda forma to'ldiriladi. Tahrirlashda hamma maydon
        ochiq turadi: yig'ilgan bo'limda yashiringan qiymatni topolmay
@@ -125,7 +135,12 @@ export const PatientFormModal: React.FC<Props> = ({
             });
             setShowMore(true);
         } else {
-            setForm({ ...emptyForm });
+            setForm({
+                ...emptyForm,
+                lastName: initial?.lastName || '',
+                firstName: initial?.firstName || '',
+                phone: initial?.phone || '',
+            });
             setShowMore(false);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -310,19 +325,19 @@ export const PatientFormModal: React.FC<Props> = ({
 
                 <div className="grid grid-cols-2 gap-3">
                     <div>
-                        <Input label={t('ui.familiya')} name="lastName" value={form.lastName}
+                        <Input label={t('ui.familiya')} name="lastName" value={form.lastName} autoFocus={focusField === 'lastName'}
                             onChange={e => { setForm(f => ({ ...f, lastName: e.target.value })); if (fieldErrors.lastName) setFieldErrors(v => ({ ...v, lastName: '' })); }} required />
                         {fieldErrors.lastName && <p className="text-xs text-red-600 dark:text-red-400 mt-1">{fieldErrors.lastName}</p>}
                     </div>
                     <div>
-                        <Input label={t('ui.ism')} name="firstName" value={form.firstName}
+                        <Input label={t('ui.ism')} name="firstName" value={form.firstName} autoFocus={focusField === 'firstName'}
                             onChange={e => { setForm(f => ({ ...f, firstName: e.target.value })); if (fieldErrors.firstName) setFieldErrors(v => ({ ...v, firstName: '' })); }} required />
                         {fieldErrors.firstName && <p className="text-xs text-red-600 dark:text-red-400 mt-1">{fieldErrors.firstName}</p>}
                     </div>
                 </div>
 
                 <div>
-                    <Input label={t('ui.telefon')} name="phone" value={form.phone}
+                    <Input label={t('ui.telefon')} name="phone" value={form.phone} autoFocus={focusField === 'phone'}
                         onChange={e => {
                             setForm(f => ({ ...f, phone: e.target.value }));
                             if (fieldErrors.phone) setFieldErrors(v => ({ ...v, phone: '' }));

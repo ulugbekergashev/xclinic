@@ -16,6 +16,7 @@ import { api } from '../services/api';
 import { markAppointmentArrived } from '../utils/arrival';
 import { maskPhone, permsFor } from '../utils/accessControl';
 import { useLanguage, fill } from '../context/LanguageContext';
+import { draftFromSearch } from '../components/payment/QuickPatient';
 import { usePatientSearch } from '../hooks/usePatientSearch';
 import { useHotkeys, useScannerInput } from '../hooks/useHotkeys';
 import { useLiveUpdates, useLiveHealthy, LiveEventType } from '../hooks/useLiveUpdates';
@@ -172,7 +173,14 @@ export const Reception: React.FC<Props> = ({
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
 
-    const [showNewPatient, setShowNewPatient] = useState(false);
+    /* Yangi bemor oynasi ikki joydan ochiladi:
+       'intake' — «Yangi qabul» ichidan: saqlangach qabul shu bemorga ochiladi;
+       'quick'  — sarlavhadagi «Bemor qo'shish»: familiya, ism, telefon →
+                  Saqlash, tamom. Qabul ochish shart emas (2026-12-22: «сразу
+                  ism familiya nomerni kiritib сохранить», DentaCRM'dagi kabi). */
+    const [newPatientMode, setNewPatientMode] = useState<'intake' | 'quick' | null>(null);
+    const showNewPatient = newPatientMode !== null;
+    const canAddPatient = canRegister && permsFor(userRole, currentClinic).can('patients', 'card', 'create');
     const [showIntake, setShowIntake] = useState(false);
     /* QABULSIZ TO'LOV — ukol, muolaja, bog'lam. Bunday bemor shifokor
        navbatiga kirmaydi: unga talon ham, bo'lim ham kerak emas, faqat
@@ -1026,7 +1034,9 @@ export const Reception: React.FC<Props> = ({
                 Nom hamma rol uchun bitta — menyudagi bilan bir xil
                 (`utils/navigation.ts`). Pul sarlavhaning yonida, sokin
                 qatorda: plitka emas, chunki bu raqamning ishi Kassada. */}
-            <div className="flex flex-wrap xl:flex-nowrap items-center gap-x-3 gap-y-2">
+            {/* To'rt tugma bilan 1366 px da bir qatorga sig'maydi: tugmalar ikkinchi
+                qatorga o'tadi, pul qatori esa kesilmaydi. Keng ekranda — bir qator. */}
+            <div className="flex flex-wrap 2xl:flex-nowrap items-center gap-x-3 gap-y-2">
                 {/* Telefonda nom yuqori qatorda turadi — bu yerda takrorlanmaydi */}
                 <h1 className="hidden lg:block text-xl font-bold text-ink shrink-0">{t('nav.today')}</h1>
                 {/* Sana loyihaning O'Z formatlagichidan. `toLocaleDateString('uz-UZ')`
@@ -1070,6 +1080,13 @@ export const Reception: React.FC<Props> = ({
                         sahifaning yarmini doim egallab turardi va xarita bilan
                         yonma-yon navbat ro'yxatini ham takrorlardi. F2 ham,
                         skaner ham shu oynani ochadi. */}
+                    {/* Telefonda pastki qatorda, butun kenglikda */}
+                    {canAddPatient && (
+                        <button type="button" onClick={() => setNewPatientMode('quick')}
+                            className="order-last sm:order-none col-span-2 sm:col-span-1 flex items-center justify-center gap-2 px-4 h-11 sm:h-auto sm:py-2 rounded-lg text-sm font-semibold border border-line text-ink hover:border-primary-400">
+                            <UserPlus className="w-4 h-4" /> {t('patients.buttons.add')}
+                        </button>
+                    )}
                     {canRegister && (
                         <button type="button" onClick={() => setShowPayment(true)}
                             className="flex items-center justify-center gap-2 px-4 h-11 sm:h-auto sm:py-2 rounded-lg text-sm font-semibold border border-line text-ink hover:border-primary-400">
@@ -1327,7 +1344,7 @@ export const Reception: React.FC<Props> = ({
                                     <p className="mt-2 text-sm text-muted">{t('reception.notFound')}</p>
                                 )}
 
-                                <button onClick={() => setShowNewPatient(true)}
+                                <button onClick={() => setNewPatientMode('intake')}
                                     className="mt-3 flex items-center gap-2 text-sm font-medium text-primary-600 dark:text-primary-400 hover:underline">
                                     <UserPlus className="w-4 h-4" /> {t('today.yangi_bemor_qoshish')}
                                 </button>
@@ -1567,20 +1584,31 @@ export const Reception: React.FC<Props> = ({
             tushardi.
 
             Avval faqat familiya, ism va telefon ko'rinadi; qolgani
-            tugma bilan ochiladi. */}
+            tugma bilan ochiladi. «Yangi qabul» ichidan ochilganda
+            qidiruvga yozilgan ism yoki raqam o'zi tushadi. */}
         <PatientFormModal
             isOpen={showNewPatient}
-            onClose={() => setShowNewPatient(false)}
+            onClose={() => setNewPatientMode(null)}
             onCreate={onCreatePatient}
             doctors={doctors}
             userRole={userRole}
             doctorId={myDoctorId}
-            onSaved={(p) => {
+            initial={newPatientMode === 'intake' ? draftFromSearch(search) : undefined}
+            onSaved={(p, kind) => {
                 onPatientAdded(p);
+                const mode = newPatientMode;
+                setNewPatientMode(null);
+                if (mode === 'quick') {
+                    /* Takror ro'yxatidan MAVJUD karta tanlandi — odam aynan
+                       shuni qidirayotgan edi, kartasi ochiladi. Yangisi —
+                       faqat xabar: registrator shu ekranda qoladi. */
+                    if (kind === 'existing') navigate(`/patients/${p.id}`);
+                    else addToast('success', fill(t('reception.patientSaved'), formatFullName(p)));
+                    return;
+                }
                 /* Takrordan mavjud bemor tanlansa ham shu yerga
                    tushadi — qabul o'sha bemorga ochiladi. */
                 setPatient(p);
-                setShowNewPatient(false);
             }}
         />
         {/* ── Takroriy qabul ────────────────────────────────────────────

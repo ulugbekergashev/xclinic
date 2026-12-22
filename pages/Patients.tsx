@@ -13,6 +13,7 @@ import { useLanguage, fill } from '../context/LanguageContext';
 import { calcAge, formatDay, formatDateToISO, todayISO } from '../utils/dateUtils';
 import { formatNumber } from '../utils/format';
 import { csvRow } from '../utils/csv';
+import { draftFromSearch } from '../components/payment/QuickPatient';
 import { maskPhone, canSeeFinance, parseAccessControl, permsFor } from '../utils/accessControl';
 
 interface PatientsProps {
@@ -504,6 +505,9 @@ export const Patients: React.FC<PatientsProps> = ({
         doctors={doctors}
         userRole={userRole as any}
         allowPhoto
+        /* Qidiruv hech kimni topmagan bo'lsa — yozilgan ism yoki raqam formaga
+           o'zi tushadi (qaysi «Bemor qo'shish» bosilganidan qat'i nazar). */
+        initial={notFound ? draftFromSearch(searchTerm) : undefined}
         onSaved={(p, kind) => {
           setIsAddModalOpen(false);
           setEditing(null);

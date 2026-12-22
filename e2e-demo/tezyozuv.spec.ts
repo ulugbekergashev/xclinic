@@ -6,6 +6,9 @@
  *      «Erkak»/«Ayol» deb taxmin qilinmaydi.
  *   3. Proba olindi → darhol «Natija kiritish» → «Natijani chop etish»; «24 soat» yo'q.
  *   4. Kassada o'tgan kunning to'lovi ham o'chadi — qatordagi axlat qutisi bilan.
+ * 2026-12-22 (DentaCRM'dagi kabi):
+ *   5. «Bugun» sarlavhasida «Bemor qo'shish»: familiya, ism, telefon → Saqlash, qabulsiz.
+ *   6. Qidiruv topmagan ism yoki raqam yangi bemor formasiga o'zi tushadi.
  * Backendli tekshiruv — backend/tests/api/{validation,labverify,paycorrect}.ts.
  */
 import { test, expect, Page } from '@playwright/test';
@@ -112,4 +115,51 @@ test("Demo: kassada o'tgan kunning to'lovi o'chadi", async ({ page }) => {
     await confirm.getByRole('button', { name: /^To'lovni o'chirish$/ }).click();
     await expect(page.getByText("To'lov o'chirildi")).toBeVisible({ timeout: 10_000 });
     await expect(removers).toHaveCount(before - 1, { timeout: 10_000 });
+});
+
+test("Demo: Bugun — «Bemor qo'shish», uch maydon va Saqlash, qabul ochilmaydi", async ({ page }) => {
+    await go(page, '/reception');
+    await page.locator('main').getByRole('button', { name: "Bemor qo'shish", exact: true }).click();
+    const form = page.getByRole('dialog', { name: "Yangi bemor qo'shish" });
+    /* Kursor darhol Familiyada — sichqonchasiz yozish mumkin */
+    await expect(form.locator('input[name="lastName"]')).toBeFocused();
+    await form.locator('input[name="lastName"]').fill('Tezkor');
+    await form.locator('input[name="firstName"]').fill('Bahrom');
+    await form.locator('input[name="phone"]').fill('901230011');
+    await form.getByRole('button', { name: /^Saqlash$/ }).click();
+    await expect(form).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByText('Bemor saqlandi: Tezkor Bahrom')).toBeVisible({ timeout: 10_000 });
+    /* Qabul oynasi ochilmaydi — registrator shu ekranda qoladi */
+    await expect(page.getByRole('dialog', { name: 'Yangi qabul' })).toHaveCount(0);
+
+    await page.locator('aside, nav').getByRole('link', { name: /^Bemorlar$/ }).first().click();
+    await page.getByPlaceholder('Ism, telefon yoki karta raqami').fill('Tezkor Bahrom');
+    await expect(page.locator('tbody tr', { hasText: 'Tezkor Bahrom' })).toHaveCount(1, { timeout: 10_000 });
+});
+
+test("Demo: qidiruv topmagan ism yangi bemor formasiga o'zi tushadi", async ({ page }) => {
+    /* «Yangi qabul» ichida: saqlangach qabul shu bemorga ochiladi */
+    await go(page, '/reception');
+    await page.getByRole('button', { name: /^Yangi qabul$/ }).click();
+    const intake = page.getByRole('dialog', { name: 'Yangi qabul' });
+    await intake.getByPlaceholder(/JSHSHIR/).fill('Toldirilgan Odil');
+    await expect(intake.getByText('Topilmadi.')).toBeVisible({ timeout: 10_000 });
+    await intake.getByRole('button', { name: "Yangi bemor qo'shish" }).click();
+    const form = page.getByRole('dialog', { name: "Yangi bemor qo'shish" });
+    await expect(form.locator('input[name="lastName"]')).toHaveValue('Toldirilgan');
+    await expect(form.locator('input[name="firstName"]')).toHaveValue('Odil');
+    await expect(form.locator('input[name="phone"]')).toBeFocused();
+    await form.locator('input[name="phone"]').fill('901230022');
+    await form.getByRole('button', { name: /^Saqlash$/ }).click();
+    await expect(form).toHaveCount(0, { timeout: 10_000 });
+    await expect(intake).toContainText('Toldirilgan Odil');
+
+    /* «Bemorlar»: raqam yozilsa — telefon maydoniga. Sarlavhadagi tugma ham shunday */
+    await go(page, '/patients');
+    await page.getByPlaceholder('Ism, telefon yoki karta raqami').fill('905556677');
+    await expect(page.getByText(/bo'yicha bemor topilmadi/)).toBeVisible({ timeout: 10_000 });
+    await page.locator('main').getByRole('button', { name: "Bemor qo'shish", exact: true }).first().click();
+    const form2 = page.getByRole('dialog', { name: "Yangi bemor qo'shish" });
+    await expect(form2.locator('input[name="phone"]')).toHaveValue('905556677');
+    await expect(form2.locator('input[name="lastName"]')).toHaveValue('');
 });
