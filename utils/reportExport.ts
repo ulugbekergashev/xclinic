@@ -160,13 +160,18 @@ export function exportReportToExcel(data: ReportExportInput): void {
     if (deptRows?.length) {
         const rows: Sheet = [
             ...head(tr('reportexport.bolimlar')),
-            [tr('ui.bolim_2'), tr('finance.report.patient'), tr('report.services'), tr('finance.report.avgCheck'), tr('ui.tolangan_2'), tr('ui.xarajat'), tr('finance.report.profit'), tr('finance.report.bedDays')],
+            [tr('ui.bolim_2'), tr('finance.report.patient'), tr('report.services'), tr('finance.report.avgCheck'), tr('ui.tolangan_2'),
+                tr('report.dept.cash'), tr('report.dept.nonCash'), tr('report.dept.fromBalance'),
+                tr('ui.xarajat'), tr('finance.report.profit'), tr('finance.report.bedDays')],
             ...deptRows.map((d: any) => [
                 d.name,
                 d.patients ?? '',
                 d.revenue ?? 0,
                 d.avgCheck ?? '',
                 d.paid ?? d.collected ?? 0,
+                d.paidCash ?? '',
+                d.paidNonCash ?? '',
+                d.paidFromBalance ?? '',
                 d.expense ?? 0,
                 d.profit ?? (d.margin ?? 0),
                 d.bedDays ?? 0,
@@ -174,10 +179,10 @@ export function exportReportToExcel(data: ReportExportInput): void {
         ];
         if (data.departments?.totals) {
             const t = data.departments.totals;
-            rows.push([], [tr('cashbook.jami'), t.patients ?? '', t.revenue, '', t.paid, t.expense, t.profit, t.bedDays]);
+            rows.push([], [tr('cashbook.jami'), t.patients ?? '', t.revenue, '', t.paid, t.paidCash ?? '', t.paidNonCash ?? '', t.paidFromBalance ?? '', t.expense, t.profit, t.bedDays]);
             if (t.occupancy != null) rows.push([tr('finance.report.bedOccupancy'), `${t.occupancy}%`]);
         }
-        addSheet(wb, tr('settings.bolimlar'), rows, [2, 3, 4, 5, 6], [26, 10, 15, 15, 15, 15, 15, 12]);
+        addSheet(wb, tr('settings.bolimlar'), rows, [2, 3, 4, 5, 6, 7, 8, 9], [26, 10, 15, 15, 15, 15, 15, 15, 15, 15, 12]);
     }
 
     /* ── 2a. Xizmatlar ── (ekrandagi ustunlar; bo'lim — alohida ustun,

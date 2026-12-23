@@ -18,6 +18,11 @@ import { fmt, deptName, isNoDept, Th, Td, Calculating, ShareBar } from './shared
    (bir qabulga summa). Jami qatordagi bemorlar — klinika bo'yicha har xil
    bemor, ustun yig'indisi EMAS (bir kishi uch bo'limga borgan bo'lishi
    mumkin). Bo'lim nomi bosilsa — Xizmatlar tabi shu bo'lim bilan ochiladi.
+
+   NAQD / NAQDSIZ (2026-12-23, Maruf): «to'langan 83 milliondan qanchasi
+   naqd, qanchasi plastik?» — «To'langan» yonida ikki ustun. «Avansdan»
+   (bemorning oldindan qo'ygan pulidan yechilgani) faqat bor bo'lsa
+   chiqadi. Uchalasining yig'indisi aynan «To'langan» (backend/paidSplit.ts).
    ───────────────────────────────────────────────────────────────────────────── */
 
 const PALETTE = ['#0E5F55', '#005EB8', '#D5281B', '#6F4FA3', '#0891B2', '#C96F00', '#B5377A', '#009639'];
@@ -31,6 +36,8 @@ export const DepartmentsView: React.FC<{ report: any | null; loading: boolean; o
     const hasBeds = (tot.bedCount || 0) > 0;
     const anyBedDays = rows.some(d => d.bedDays);
     const checks = rows.reduce((s, d) => s + (d.checks || 0), 0);
+    const anyFromBalance = rows.some(d => Math.abs(d.paidFromBalance || 0) >= 1);
+    const money = (v: number | undefined) => (v ? fmt(v) : '—');
 
     return (
         <div className="space-y-4">
@@ -56,7 +63,7 @@ export const DepartmentsView: React.FC<{ report: any | null; loading: boolean; o
 
             <section className="card overflow-hidden" aria-label={t('settings.bolimlar')}>
                 <div className="overflow-x-auto">
-                    <table className="w-full min-w-[860px]">
+                    <table className="w-full min-w-[1040px]">
                         <thead className="border-b border-line-soft">
                             <tr>
                                 <Th>{t('finance.report.department')}</Th>
@@ -64,6 +71,9 @@ export const DepartmentsView: React.FC<{ report: any | null; loading: boolean; o
                                 <Th right>{t('report.services')}</Th>
                                 <Th right>{t('finance.report.avgCheck')}</Th>
                                 <Th right>{t('finance.report.paid')}</Th>
+                                <Th right>{t('report.dept.cash')}</Th>
+                                <Th right>{t('report.dept.nonCash')}</Th>
+                                {anyFromBalance && <Th right>{t('report.dept.fromBalance')}</Th>}
                                 <Th right>{t('finance.report.expense')}</Th>
                                 <Th right>{t('finance.report.profit')}</Th>
                                 {anyBedDays && <Th right>{t('finance.report.bedDays')}</Th>}
@@ -93,6 +103,9 @@ export const DepartmentsView: React.FC<{ report: any | null; loading: boolean; o
                                         <Td right tone={d.revenue ? undefined : 'muted'}>{fmt(d.revenue)}</Td>
                                         <Td right tone={d.avgCheck ? undefined : 'muted'}>{d.avgCheck ? fmt(d.avgCheck) : '—'}</Td>
                                         <Td right tone={d.paid ? undefined : 'muted'}>{fmt(d.paid)}</Td>
+                                        <Td right tone={d.paidCash ? undefined : 'muted'}>{money(d.paidCash)}</Td>
+                                        <Td right tone={d.paidNonCash ? undefined : 'muted'}>{money(d.paidNonCash)}</Td>
+                                        {anyFromBalance && <Td right tone={d.paidFromBalance ? undefined : 'muted'}>{money(d.paidFromBalance)}</Td>}
                                         <Td right tone={d.expense > 0 ? undefined : 'muted'}>{d.expense > 0 ? fmt(d.expense) : '—'}</Td>
                                         <Td right strong tone={none ? 'muted' : d.profit < 0 ? 'bad' : undefined}>{fmt(d.profit)}</Td>
                                         {anyBedDays && <Td right tone={d.bedDays ? undefined : 'muted'}>{d.bedDays || '—'}</Td>}
@@ -107,6 +120,9 @@ export const DepartmentsView: React.FC<{ report: any | null; loading: boolean; o
                                 <Td right strong>{fmt(tot.revenue)}</Td>
                                 <Td right strong>{checks > 0 ? fmt(tot.revenue / checks) : '—'}</Td>
                                 <Td right strong>{fmt(rows.reduce((s, d) => s + (d.paid || 0), 0))}</Td>
+                                <Td right strong>{fmt(rows.reduce((s, d) => s + (d.paidCash || 0), 0))}</Td>
+                                <Td right strong>{fmt(rows.reduce((s, d) => s + (d.paidNonCash || 0), 0))}</Td>
+                                {anyFromBalance && <Td right strong>{fmt(rows.reduce((s, d) => s + (d.paidFromBalance || 0), 0))}</Td>}
                                 <Td right strong>{fmt(tot.expense)}</Td>
                                 <Td right strong tone={tot.profit < 0 ? 'bad' : 'ok'}>{fmt(tot.profit)}</Td>
                                 {anyBedDays && <Td right strong>{tot.bedDays || '—'}</Td>}
@@ -114,7 +130,10 @@ export const DepartmentsView: React.FC<{ report: any | null; loading: boolean; o
                         </tfoot>
                     </table>
                 </div>
-                <p className="px-4 py-2.5 text-[12px] text-faint border-t border-line-soft">{t('report.noDeptNote')}</p>
+                <div className="px-4 py-2.5 text-[12px] text-faint border-t border-line-soft space-y-0.5">
+                    <p>{t('report.dept.payNote')}{anyFromBalance ? ` ${t('report.dept.fromBalanceNote')}` : ''}</p>
+                    <p>{t('report.noDeptNote')}</p>
+                </div>
             </section>
         </div>
     );

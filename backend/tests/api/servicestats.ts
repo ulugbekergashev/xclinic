@@ -10,6 +10,8 @@
         bo'laklar yig'indisi qatorning o'zi bilan so'mma-so'm tengmi?
      4. Bo'limlar: «Bemorlar» va «O'rtacha chek» bor; jami bemorlar — klinika
         bo'yicha har xil bemor (bo'limlar yig'indisidan oshmaydi).
+     5. Bo'limlar: «To'langan» naqd / naqdsiz / avansdan bo'linadi (2026-12-23,
+        Maruf) — qaytarish va avansga qaytarish bilan ham yig'indi = to'langan.
 
    Ishga tushirish: cd backend && npm run test:api
 */
@@ -126,6 +128,47 @@ async function main() {
     const perDept = (deps?.departments || []).reduce((s: number, d: any) => s + (d.patients || 0), 0);
     ok('jami bemorlar ≤ bo\'limlar yig\'indisi (har xil bemor)', deps?.totals?.patients >= 1 && deps.totals.patients <= perDept,
         `${deps?.totals?.patients} / ${perDept}`);
+
+    console.log('\n═══ 4b. NAQD / NAQDSIZ / AVANSDAN ══════════════════');
+    const chargeId = ch.data?.id;
+    const deptRow = async () => ((await api('GET', `/reports/departments?${q}`)).data?.departments || []).find((d: any) => d.departmentId === dept.id);
+    const splitOf = (d: any) => `naqd ${d?.paidCash}, naqdsiz ${d?.paidNonCash}, avansdan ${d?.paidFromBalance}, to'langan ${d?.paid}`;
+    let pay = await api('POST', '/payments', {
+        chargeIds: [chargeId], amount: 150000,
+        payments: [{ method: 'Cash', amount: 100000 }, { method: 'Card', amount: 50000 }],
+    });
+    ok("100 000 naqd + 50 000 karta to'landi", pay.status === 200, `status ${pay.status}`);
+    let d1 = await deptRow();
+    ok('naqd 100 000, naqdsiz 50 000, avansdan 0', d1?.paidCash === 100000 && d1?.paidNonCash === 50000 && d1?.paidFromBalance === 0 && d1?.paid === 150000, splitOf(d1));
+
+    let rf = await api('POST', `/charges/${chargeId}/refund`, { amount: 20000, method: 'Cash', reason: 'sinov' });
+    ok('20 000 naqd qaytarildi', rf.status === 200, `status ${rf.status}`);
+    d1 = await deptRow();
+    ok('naqd qaytarish naqddan ayrildi: 80 000 / 50 000', d1?.paidCash === 80000 && d1?.paidNonCash === 50000 && d1?.paid === 130000, splitOf(d1));
+
+    await api('POST', '/transactions', {
+        patientId: p.id, patientName: `Sinov${tag} Xizmat`, amount: 30000,
+        date: today, service: 'Avans', type: 'Cash', status: 'Paid',
+    });
+    pay = await api('POST', '/payments', { chargeIds: [chargeId], amount: 30000, method: 'Balance' });
+    ok("30 000 avansdan to'landi", pay.status === 200, `status ${pay.status} ${JSON.stringify(pay.data).slice(0, 120)}`);
+    pay = await api('POST', '/payments', { chargeIds: [chargeId], amount: 20000, method: 'Click' });
+    ok("qolgan 20 000 Click bilan to'landi", pay.status === 200, `status ${pay.status}`);
+    d1 = await deptRow();
+    ok('naqd 80 000, naqdsiz 70 000, avansdan 30 000 = 180 000', d1?.paidCash === 80000 && d1?.paidNonCash === 70000 && d1?.paidFromBalance === 30000 && d1?.paid === 180000, splitOf(d1));
+
+    rf = await api('POST', `/charges/${chargeId}/refund`, { amount: 10000, method: 'Balance', reason: 'sinov' });
+    ok('10 000 avansga qaytarildi', rf.status === 200, `status ${rf.status}`);
+    d1 = await deptRow();
+    ok("avansga qaytarish eng ko'p usuldan (naqd) ayrildi", d1?.paidCash === 70000 && d1?.paidNonCash === 70000 && d1?.paidFromBalance === 30000 && d1?.paid === 170000, splitOf(d1));
+
+    const depsNow = (await api('GET', `/reports/departments?${q}`)).data;
+    const bad = (depsNow?.departments || []).find((d: any) => Math.abs((d.paidCash || 0) + (d.paidNonCash || 0) + (d.paidFromBalance || 0) - (d.paid || 0)) > 0.5);
+    ok("har bo'limda naqd + naqdsiz + avansdan = to'langan", !bad, bad ? splitOf(bad) : '');
+    const tt = depsNow?.totals || {};
+    ok("jami qatorda ham: naqd + naqdsiz + avansdan = to'langan", Math.abs(tt.paidCash + tt.paidNonCash + tt.paidFromBalance - tt.paid) <= 0.5, splitOf(tt));
+    const colCash = (depsNow?.departments || []).reduce((s: number, d: any) => s + (d.paidCash || 0), 0);
+    ok("jami naqd = bo'limlar naqdi yig'indisi", Math.round(colCash) === Math.round(tt.paidCash), `${colCash} ≠ ${tt.paidCash}`);
 
     console.log('\n═══ 5. RUXSAT ═════════════════════════════════════');
     const anon = await call('GET', `/reports/services?${q}`);

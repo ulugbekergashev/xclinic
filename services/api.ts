@@ -1517,7 +1517,8 @@ const demoDepartmentsReport = (from?: string, to?: string) => {
             const d = DEMO_DEPARTMENTS.find(x => x.id === id);
             rows.set(key, {
                 departmentId: id, name: d?.name || "Bo'limsiz", color: d?.color || null,
-                revenue: 0, paid: 0, expense: 0, profit: 0, patients: 0, checks: 0, avgCheck: 0,
+                revenue: 0, paid: 0, paidCash: 0, paidNonCash: 0, paidFromBalance: 0,
+                expense: 0, profit: 0, patients: 0, checks: 0, avgCheck: 0,
             });
         }
         return rows.get(key);
@@ -1537,6 +1538,13 @@ const demoDepartmentsReport = (from?: string, to?: string) => {
         const dep = demoDeptOfDoctor((t as any).doctorId);
         const r = ensure(dep);
         r.checks += 1;
+        /* Naqd / naqdsiz / avansdan — server (paidSplit.ts) qoidasi; «To'langan»
+           bilan bir manba (Paid to'lovlar), ya'ni yig'indisi aynan `paid`. */
+        if (t.status === 'Paid') {
+            const m = String(t.type || 'Cash');
+            const key = m === 'Cash' ? 'paidCash' : m === 'Balance' ? 'paidFromBalance' : 'paidNonCash';
+            r[key] += t.amount || 0;
+        }
         const pid = (t as any).patientId || t.patientName;
         allPatients.add(pid);
         const set = perDept.get(dep || 'none') || new Set<string>();
@@ -1557,6 +1565,9 @@ const demoDepartmentsReport = (from?: string, to?: string) => {
         totals: {
             revenue: Array.from(rows.values()).reduce((a, r) => a + r.revenue, 0),
             paid: Array.from(rows.values()).reduce((a, r) => a + r.paid, 0),
+            paidCash: Array.from(rows.values()).reduce((a, r) => a + r.paidCash, 0),
+            paidNonCash: Array.from(rows.values()).reduce((a, r) => a + r.paidNonCash, 0),
+            paidFromBalance: Array.from(rows.values()).reduce((a, r) => a + r.paidFromBalance, 0),
             expense: Array.from(rows.values()).reduce((a, r) => a + r.expense, 0),
             profit: Array.from(rows.values()).reduce((a, r) => a + r.profit, 0),
             occupancy: 62,

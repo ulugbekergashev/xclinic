@@ -72,6 +72,35 @@ test('Hisobot: Bo\'limlar «Xizmatlar» = Umumiy «Xizmatlar»', async ({ page }
     expect(sum).toBe(summaryServices);
 });
 
+/* Klinika so'rovi (2026-12-23, Maruf): «to'langan 83 milliondan qanchasi
+   naqd, qanchasi plastik?» — har bo'limda «Naqd» va «Naqdsiz» ustuni,
+   yig'indisi «To'langan» ga teng. */
+test("Hisobot → Bo'limlar: «To'langan» naqd va naqdsizga bo'lingan", async ({ page }) => {
+    await go(page, '/dashboard');
+    await page.getByRole('tab', { name: "Bo'limlar" }).click();
+    const table = page.getByRole('table');
+    await expect(table.getByRole('columnheader', { name: 'Naqd', exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(table.getByRole('columnheader', { name: 'Naqdsiz', exact: true })).toBeVisible();
+    const withBalance = await table.getByRole('columnheader', { name: 'Avansdan' }).count() > 0;
+
+    /* 4 — to'langan, 5 — naqd, 6 — naqdsiz, 7 — avansdan (bo'lsa) */
+    const check = async (cells: ReturnType<Page['locator']>) => {
+        const paid = money(await cells.nth(4).innerText());
+        const parts = money(await cells.nth(5).innerText()) + money(await cells.nth(6).innerText())
+            + (withBalance ? money(await cells.nth(7).innerText()) : 0);
+        expect(parts).toBe(paid);
+    };
+    const rows = table.locator('tbody tr');
+    await expect(rows.first()).toBeVisible();
+    for (const r of await rows.all()) await check(r.locator('td'));
+    const total = table.locator('tfoot tr td');
+    await check(total);
+    // Demo to'lovlarida naqd ham, karta/Click ham bor
+    expect(money(await total.nth(5).innerText())).toBeGreaterThan(0);
+    expect(money(await total.nth(6).innerText())).toBeGreaterThan(0);
+    await expect(page.getByText(/Naqdsiz — karta \(plastik\), Click \/ Payme/)).toBeVisible();
+});
+
 /* DIZAYN (2026-11-26): bitta davr hamma tab uchun, raqamlar tablar orasida
    mos. Ilgari Davomat o'z «30/90 kun» davrida edi («Tushum 19,1 mln»
    Umumiy «Olindi 4,4 mln» yonida), Shifokorlar jami Umumiydan 1,8 mln kam,

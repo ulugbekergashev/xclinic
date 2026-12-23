@@ -21,6 +21,7 @@ import { pickRate, chargeRateTarget } from './payroll';
 import { patientReport } from './patientVisits';
 import { previousPeriod } from './period';
 import { serviceReport, recipeCostByService, catalogMatcher, chargeDepartmentId, periodChargesWhere } from './serviceReport';
+import { loadPaidSplit } from './paidSplit';
 
 /* ─── XARAJATNI QAYSI HISOB QABUL QILADI ───────────────────────────────────
    'Lab' — meros toifa. denta7 da laboratoriya tashqi pudratchi edi va unga
@@ -426,6 +427,7 @@ export function registerReportRoutes(app: express.Express, deps: Deps) {
             prisma.visitCharge.findMany({
                 where: periodChargesWhere(clinicId, from, to),
                 select: {
+                    id: true, transactionId: true,
                     total: true, paidAmount: true, source: true, patientId: true, visitId: true,
                     visit: { select: { departmentId: true } },
                     admission: { select: { departmentId: true } },
@@ -459,7 +461,8 @@ export function registerReportRoutes(app: express.Express, deps: Deps) {
                 rows.set(key, {
                     departmentId: id, name: d?.name || "Bo'limsiz",
                     type: d?.type || null, color: d?.color || null,
-                    revenue: 0, paid: 0, expense: 0, profit: 0, bedDays: 0,
+                    revenue: 0, paid: 0, paidCash: 0, paidNonCash: 0, paidFromBalance: 0,
+                    expense: 0, profit: 0, bedDays: 0,
                     patientSet: new Set<string>(), checkSet: new Set<string>(),
                 });
             }
@@ -471,12 +474,21 @@ export function registerReportRoutes(app: express.Express, deps: Deps) {
            qabulsiz qator (koyka-kun, dori) o'zi alohida chek. Bir bemor
            uch bo'limga borsa — har bo'limda bittadan, klinika jamida esa
            BITTA (bo'limlar yig'indisi emas). */
+        /* NAQD / NAQDSIZ (2026-12-23, Maruf): «To'langan» usul bo'yicha —
+           paidSplit.ts. Uchala bo'lak yig'indisi aynan `paid`. */
+        const split = await loadPaidSplit(prisma, clinicId, charges);
         const allPatients = new Set<string>();
         let line = 0;
         for (const c of charges) {
             const r = ensure(chargeDepartmentId(c));
             r.revenue = round(r.revenue + c.total);
             r.paid = round(r.paid + (c.paidAmount || 0));
+            const s = split.get(c.id);
+            if (s) {
+                r.paidCash = round(r.paidCash + s.cash);
+                r.paidNonCash = round(r.paidNonCash + s.nonCash);
+                r.paidFromBalance = round(r.paidFromBalance + s.fromBalance);
+            }
             if (c.patientId) { r.patientSet.add(c.patientId); allPatients.add(c.patientId); }
             r.checkSet.add(c.visitId || `line:${line++}`);
         }
@@ -515,6 +527,9 @@ export function registerReportRoutes(app: express.Express, deps: Deps) {
             totals: {
                 revenue: round(Array.from(rows.values()).reduce((s, r) => s + r.revenue, 0)),
                 paid: round(Array.from(rows.values()).reduce((s, r) => s + r.paid, 0)),
+                paidCash: round(Array.from(rows.values()).reduce((s, r) => s + r.paidCash, 0)),
+                paidNonCash: round(Array.from(rows.values()).reduce((s, r) => s + r.paidNonCash, 0)),
+                paidFromBalance: round(Array.from(rows.values()).reduce((s, r) => s + r.paidFromBalance, 0)),
                 expense: round(Array.from(rows.values()).reduce((s, r) => s + r.expense, 0)),
                 profit: round(Array.from(rows.values()).reduce((s, r) => s + r.profit, 0)),
                 bedDays: totalBedDays,
