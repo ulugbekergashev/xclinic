@@ -31,6 +31,8 @@ model Doctor {
   /// Haftaning ish kunlari: «1,2,3,4,5» (1 = dushanba). NULL — belgilanmagan.
   /// Migratsiya 0036.
   workDays         String?
+  /// Bot va saytdan yozilishda ko'rinmaydi (registrator baribir yozadi). 0059.
+  bookingHidden    Boolean             @default(false)
   /// Qaysi bo'limda ishlaydi. `specialty` ko'rsatish uchun qoladi,
   /// filtr va hisobot esa shu maydon bo'yicha ishlaydi.
   departmentId     String?
@@ -566,6 +568,8 @@ model Clinic {
   /// Saytdan yozilish (havola + /book) va avtomatik tasdiqlash. Dastlab o'chiq. 0046.
   onlineBookingEnabled    Boolean                    @default(false)
   bookingAutoConfirm      Boolean                    @default(false)
+  /// Bot/saytdan yozilish vaqti qadami, daqiqa (15/20/30/60). NULL — 30. 0059.
+  bookingSlotMinutes      Int?
   complaints              Complaint[]
   departments             Department[]
   encounterTemplates      EncounterTemplate[]

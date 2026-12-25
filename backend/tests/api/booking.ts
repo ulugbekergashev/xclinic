@@ -118,8 +118,53 @@ async function main() {
         await api('PUT', '/online-booking/settings', { autoConfirm: true });
         r = await call('POST', '/public/booking', { ...base, time: '15:00', name: `Avto Tasdiq${tag}`, phone: `+99897${tag}1`.slice(0, 13) });
         ok('darhol tasdiqlandi', r.status === 200 && r.data?.confirmed === true, `${r.status} ${JSON.stringify(r.data)}`);
+
+        /* 2026-12-25, 0059 (Maruf): botda faqat tanlangan shifokorlar, vaqtlar butun soatda */
+        console.log("\n═══ 6. VAQT QADAMI va SHIFOKORLAR ═══════════════════════");
+        let st = (await api('GET', '/online-booking/settings')).data;
+        ok('sozlamada qadam (standart 30) va shifokorlar ro\'yxati', [15, 20, 30, 60].includes(st?.slotMinutes) && st?.doctors?.some((d: any) => d.id === doc.id && d.shown === true),
+            JSON.stringify(st).slice(0, 160));
+        r = await api('PUT', '/online-booking/settings', { slotMinutes: 60 }, recToken);
+        ok('registrator qadamni o\'zgartira olmaydi — 403', r.status === 403, `${r.status}`);
+        r = await api('PUT', '/online-booking/settings', { slotMinutes: 45 });
+        ok('ruxsat etilmagan qadam (45) — 400', r.status === 400 && r.data?.code === 'BAD_STEP', `${r.status} ${JSON.stringify(r.data)}`);
+        r = await api('PUT', '/online-booking/settings', { slotMinutes: 60 });
+        ok('ega 1 soat tanladi', r.status === 200 && r.data?.slotMinutes === 60, `${r.status} ${JSON.stringify(r.data).slice(0, 100)}`);
+        slots = (await call('GET', `/public/booking/slots?${q}&doctorId=${doc.id}&date=${D}`)).data;
+        ok('bo\'sh vaqtlar faqat butun soatda (10:00, 12:00 …)', slots?.times?.length > 0 && slots.times.every((x: string) => x.endsWith(':00')) && slots.times.includes('12:00'),
+            JSON.stringify(slots));
+        ok('11:00 dagi (30 daqiqalik) qabul o\'z soatini band qiladi', !slots?.times?.includes('11:00'), JSON.stringify(slots));
+        const D3 = day(3);
+        r = await call('POST', '/public/booking', { c: clinicId, doctorId: doc.id, date: D3, time: '10:30', name: `Yarim Soat${tag}`, phone: `+99891${tag}2`.slice(0, 13) });
+        ok('yarim soatga yozilib bo\'lmaydi — 409', r.status === 409, `${r.status}`);
+        r = await call('POST', '/public/booking', { c: clinicId, doctorId: doc.id, date: D3, time: '13:00', name: `Butun Soat${tag}`, phone: `+99891${tag}3`.slice(0, 13) });
+        ok('13:00 ga yozildi', r.status === 200 && r.data?.ok === true, `${r.status} ${JSON.stringify(r.data)}`);
+        const a3 = ((await api('GET', `/appointments?clinicId=${clinicId}&from=${D3}&to=${D3}`)).data || []).find((a: any) => a.doctorId === doc.id && a.time === '13:00');
+        ok('qabul 1 soat uzunlikda yozildi', a3?.duration === 60, JSON.stringify(a3).slice(0, 140));
+
+        r = await api('PUT', '/online-booking/settings', { doctorId: doc.id, shown: false }, recToken);
+        ok('registrator shifokorni yashira olmaydi — 403', r.status === 403, `${r.status}`);
+        r = await api('PUT', '/online-booking/settings', { doctorId: doc.id });
+        ok('belgisiz so\'rov — 400', r.status === 400 && r.data?.code === 'BAD_DOCTOR', `${r.status}`);
+        r = await api('PUT', '/online-booking/settings', { doctorId: 'yoq-shifokor', shown: false });
+        ok('begona shifokor — 404', r.status === 404, `${r.status}`);
+        r = await api('PUT', '/online-booking/settings', { doctorId: doc.id, shown: false });
+        ok('ega shifokorni yashirdi', r.status === 200 && r.data?.doctors?.find((d: any) => d.id === doc.id)?.shown === false, `${r.status}`);
+        const info2 = (await call('GET', `/public/booking?${q}`)).data;
+        ok('yashirilgan shifokor saytda yo\'q', Array.isArray(info2?.doctors) && !info2.doctors.some((d: any) => d.id === doc.id), String(info2?.doctors?.length));
+        r = await call('GET', `/public/booking/slots?${q}&doctorId=${doc.id}&date=${D3}`);
+        ok('yashirilgan shifokorning vaqtlari — 404', r.status === 404, `${r.status}`);
+        r = await call('POST', '/public/booking', { c: clinicId, doctorId: doc.id, date: D3, time: '15:00', name: `Yashirin${tag} Aka`, phone: `+99891${tag}4`.slice(0, 13) });
+        ok('yashirilgan shifokorga yozilib bo\'lmaydi — 404', r.status === 404, `${r.status}`);
+        const docs = (await api('GET', '/doctors')).data || [];
+        ok('Shifokorlar ro\'yxatida (xodimlar uchun) baribir bor', docs.some((d: any) => d.id === doc.id));
+        r = await api('PUT', '/online-booking/settings', { doctorId: doc.id, shown: true });
+        ok('qayta ko\'rsatildi', r.status === 200 && r.data?.doctors?.find((d: any) => d.id === doc.id)?.shown === true, `${r.status}`);
+        st = (await api('GET', '/online-booking/settings')).data;
+        ok('sozlama saqlanib qoldi: 1 soat', st?.slotMinutes === 60, String(st?.slotMinutes));
     } finally {
-        await api('PUT', '/online-booking/settings', { enabled: !!before?.enabled, autoConfirm: !!before?.autoConfirm });
+        await api('PUT', '/online-booking/settings', { enabled: !!before?.enabled, autoConfirm: !!before?.autoConfirm, slotMinutes: before?.slotMinutes || 30 });
+        await api('PUT', '/online-booking/settings', { doctorId: doc.id, shown: true });
     }
     finish();
 }

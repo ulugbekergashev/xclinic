@@ -18,12 +18,24 @@
    chegarasi va klinikaga kuniga chegara.
 
    Sozlama dastlab O'CHIQ: sahifa 404, bot avvalgidek.
+
+   SHIFOKORLAR va VAQT QADAMI (2026-12-25, migratsiya 0059, Maruf): bot va
+   saytda faqat belgilangan shifokorlar (`Doctor.bookingHidden`), vaqtlar
+   klinika tanlagan qadam bilan (`Clinic.bookingSlotMinutes`: 15/20/30/60,
+   «butun soat: 10, 11, 12»). Ega o'zi «Onlayn yozilish» kartasida sozlaydi;
+   sayt o'chiq bo'lsa ham bot shu sozlamaga bo'ysunadi.
    ───────────────────────────────────────────────────────────────────────────── */
 
 import { normalizeUzPhone } from '../shared/validation';
 
 const TASHKENT_OFFSET_MS = 5 * 3600 * 1000;
 const SLOT_MIN = 30;
+/** Egaga beriladigan qadamlar (daqiqa). Boshqa qiymat — standart 30. */
+export const BOOKING_STEPS = [15, 20, 30, 60] as const;
+export const bookingStep = (clinic?: { bookingSlotMinutes?: number | null } | null): number =>
+    (BOOKING_STEPS as readonly number[]).includes(Number(clinic?.bookingSlotMinutes)) ? Number(clinic!.bookingSlotMinutes) : SLOT_MIN;
+/** Bot va sayt ko'rsatadigan shifokor: faol va yashirilmagan */
+export const BOOKABLE_DOCTOR = { status: 'Active', bookingHidden: false } as const;
 const DAYS_AHEAD = 14;
 const LIMITS = {
     slotsPerMin: Number(process.env.BOOKING_SLOTS_PER_MIN || 60),
@@ -53,13 +65,14 @@ export function worksOn(doctor: { workDays?: string | null }, iso: string): bool
 }
 
 /**
- * Bo'sh vaqtlar — 30 daqiqalik qadam, shifokor (bo'lmasa klinika) soatlari,
+ * Bo'sh vaqtlar — klinika qadami (standart 30 daqiqa; slot uzunligi ham
+ * shu), shifokor (bo'lmasa klinika) soatlari,
  * ish kunlari, band yozuvlar va o'tib ketgan vaqt hisobga olinadi.
  * Sof funksiya — sinovda tekshiriladi.
  */
 export function freeSlots(input: {
     doctor: { workDays?: string | null; startHour?: number | null; endHour?: number | null };
-    clinic: { startHour?: number | null; endHour?: number | null };
+    clinic: { startHour?: number | null; endHour?: number | null; bookingSlotMinutes?: number | null };
     date: string;
     taken: { time: string; duration?: number | null }[];
     now?: Date;   // Toshkent vaqti (UTC maydonlarida)
@@ -72,11 +85,12 @@ export function freeSlots(input: {
     const today = isoDay(now);
     if (date < today) return [];
     const nowMin = date === today ? now.getUTCHours() * 60 + now.getUTCMinutes() : -1;
+    const step = bookingStep(clinic);
     const busy = taken.map(a => [toMin(a.time), toMin(a.time) + (a.duration || SLOT_MIN)] as const);
     const out: string[] = [];
-    for (let m = start; m + SLOT_MIN <= end; m += SLOT_MIN) {
+    for (let m = start; m + step <= end; m += step) {
         if (m <= nowMin) continue;
-        if (busy.some(([s, e]) => m < e && m + SLOT_MIN > s)) continue;
+        if (busy.some(([s, e]) => m < e && m + step > s)) continue;
         out.push(hhmm(m));
     }
     return out;
@@ -89,7 +103,7 @@ const NEW_CARD_TAG = '[yangi karta]';
 const ONLINE_SOURCES = ['site', 'bot'];
 
 export type BookingRequestInput = {
-    clinic: { id: string; startHour?: number | null; endHour?: number | null };
+    clinic: { id: string; startHour?: number | null; endHour?: number | null; bookingSlotMinutes?: number | null };
     doctor: { id: string; firstName: string; lastName: string; departmentId?: string | null; workDays?: string | null; startHour?: number | null; endHour?: number | null };
     name: string;
     phone: string;          // normalizeUzPhone natijasi
@@ -155,7 +169,7 @@ export async function createBookingRequest(prisma: any, input: BookingRequestInp
                 doctorName: `Dr. ${doctor.firstName} ${doctor.lastName}`,
                 clinicId: clinic.id,
                 departmentId: doctor.departmentId || null,
-                date, time, duration: SLOT_MIN,
+                date, time, duration: bookingStep(clinic),
                 status: 'Requested', source, type: 'Konsultatsiya',
                 notes: `${label} [sayt:${today}]${createdPatient ? ` ${NEW_CARD_TAG}` : ` · yozgan ism: ${name}`}`,
             },
@@ -234,12 +248,12 @@ export function registerOnlineBookingRoutes(app: any, deps: Deps) {
     const clinicFor = async (req: any) => {
         const id = String(req.query?.c || req.body?.c || '');
         const where: any = { onlineBookingEnabled: true, ...(id ? { id } : {}) };
-        const list = await prisma.clinic.findMany({ where, take: 2, select: { id: true, name: true, phone: true, address: true, startHour: true, endHour: true, bookingAutoConfirm: true } });
+        const list = await prisma.clinic.findMany({ where, take: 2, select: { id: true, name: true, phone: true, address: true, startHour: true, endHour: true, bookingAutoConfirm: true, bookingSlotMinutes: true } });
         return !id && list.length > 1 ? null : list[0] || null;
     };
 
     const doctorsOf = (clinicId: string) => prisma.doctor.findMany({
-        where: { clinicId, status: 'Active' },
+        where: { clinicId, ...BOOKABLE_DOCTOR },
         select: { id: true, firstName: true, lastName: true, specialty: true, workDays: true, startHour: true, endHour: true },
         orderBy: { lastName: 'asc' },
     });
@@ -271,7 +285,7 @@ export function registerOnlineBookingRoutes(app: any, deps: Deps) {
             if (!clinic) return res.status(404).json({ error: 'Saytdan yozilish yoqilmagan' });
             const date = String(req.query.date || '');
             if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(400).json({ error: "Sana noto'g'ri" });
-            const doctor = await prisma.doctor.findFirst({ where: { id: String(req.query.doctorId || ''), clinicId: clinic.id, status: 'Active' } });
+            const doctor = await prisma.doctor.findFirst({ where: { id: String(req.query.doctorId || ''), clinicId: clinic.id, ...BOOKABLE_DOCTOR } });
             if (!doctor) return res.status(404).json({ error: 'Shifokor topilmadi' });
             if (date > addDays(todayTash(), DAYS_AHEAD)) return res.json({ times: [] });
             const taken = await prisma.appointment.findMany({
@@ -310,7 +324,7 @@ export function registerOnlineBookingRoutes(app: any, deps: Deps) {
                 return res.status(400).json({ error: "Bu kunga onlayn yozilib bo'lmaydi" });
             }
 
-            const doctor = await prisma.doctor.findFirst({ where: { id: String(b.doctorId || ''), clinicId: clinic.id, status: 'Active' } });
+            const doctor = await prisma.doctor.findFirst({ where: { id: String(b.doctorId || ''), clinicId: clinic.id, ...BOOKABLE_DOCTOR } });
             if (!doctor) return res.status(404).json({ error: 'Shifokor topilmadi' });
 
             const result = await createBookingRequest(prisma, { clinic, doctor, name, phone, date, time, source: 'site' });
@@ -396,22 +410,57 @@ export function registerOnlineBookingRoutes(app: any, deps: Deps) {
     });
 
     /* ── Sozlama (ega) ─────────────────────────────────────────────────── */
-    app.get('/api/online-booking/settings', auth, async (req: any, res: any) => {
-        const clinicId = getScopedClinicId(req);
-        const c = await prisma.clinic.findUnique({ where: { id: clinicId }, select: { onlineBookingEnabled: true, bookingAutoConfirm: true } });
+    const settingsOf = async (clinicId: string) => {
+        const [c, doctors] = await Promise.all([
+            prisma.clinic.findUnique({ where: { id: clinicId }, select: { onlineBookingEnabled: true, bookingAutoConfirm: true, bookingSlotMinutes: true } }),
+            prisma.doctor.findMany({
+                where: { clinicId, status: 'Active' },
+                select: { id: true, firstName: true, lastName: true, specialty: true, bookingHidden: true },
+                orderBy: { lastName: 'asc' },
+            }),
+        ]);
         const base = deps.tunnelUrl();
-        res.json({ enabled: !!c?.onlineBookingEnabled, autoConfirm: !!c?.bookingAutoConfirm, url: base ? `${base.replace(/\/$/, '')}/book` : null });
+        return {
+            enabled: !!c?.onlineBookingEnabled, autoConfirm: !!c?.bookingAutoConfirm,
+            url: base ? `${base.replace(/\/$/, '')}/book` : null,
+            slotMinutes: bookingStep(c),
+            doctors: doctors.map((d: any) => ({
+                id: d.id, name: `${d.lastName || ''} ${d.firstName || ''}`.trim(), specialty: d.specialty || '', shown: !d.bookingHidden,
+            })),
+        };
+    };
+
+    app.get('/api/online-booking/settings', auth, async (req: any, res: any) => {
+        try {
+            res.json(await settingsOf(getScopedClinicId(req) as string));
+        } catch (e: any) {
+            console.error('[booking settings]', e?.message || e);
+            res.status(500).json({ error: 'Xatolik' });
+        }
     });
 
     app.put('/api/online-booking/settings', auth, async (req: any, res: any) => {
         try {
             const clinicId = getScopedClinicId(req);
             if (req.user?.role !== 'CLINIC_ADMIN') return res.status(403).json({ error: 'Faqat klinika egasi' });
+            const b = req.body || {};
             const data: any = {};
-            if (req.body?.enabled !== undefined) data.onlineBookingEnabled = req.body.enabled === true;
-            if (req.body?.autoConfirm !== undefined) data.bookingAutoConfirm = req.body.autoConfirm === true;
-            const c = await prisma.clinic.update({ where: { id: clinicId }, data, select: { onlineBookingEnabled: true, bookingAutoConfirm: true } });
-            res.json({ success: true, enabled: c.onlineBookingEnabled, autoConfirm: c.bookingAutoConfirm });
+            if (b.enabled !== undefined) data.onlineBookingEnabled = b.enabled === true;
+            if (b.autoConfirm !== undefined) data.bookingAutoConfirm = b.autoConfirm === true;
+            if (b.slotMinutes !== undefined) {
+                if (!(BOOKING_STEPS as readonly number[]).includes(Number(b.slotMinutes))) {
+                    return res.status(400).json({ error: "Vaqt qadami noto'g'ri", code: 'BAD_STEP' });
+                }
+                data.bookingSlotMinutes = Number(b.slotMinutes);
+            }
+            /* Bitta shifokor: bot va saytda ko'rinadimi */
+            if (b.doctorId !== undefined) {
+                if (typeof b.shown !== 'boolean') return res.status(400).json({ error: "Ko'rinish belgisi yo'q", code: 'BAD_DOCTOR' });
+                const r = await prisma.doctor.updateMany({ where: { id: String(b.doctorId), clinicId }, data: { bookingHidden: !b.shown } });
+                if (!r.count) return res.status(404).json({ error: 'Shifokor topilmadi', code: 'BAD_DOCTOR' });
+            }
+            if (Object.keys(data).length) await prisma.clinic.update({ where: { id: clinicId }, data });
+            res.json({ success: true, ...(await settingsOf(clinicId as string)) });
         } catch (e: any) {
             console.error('[booking settings]', e?.message || e);
             res.status(500).json({ error: "Sozlamani saqlab bo'lmadi" });

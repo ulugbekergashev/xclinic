@@ -78,6 +78,22 @@ describe('createBookingRequest', () => {
         expect(third.error).toBe('tooManyOpen');
     });
 
+    it("qabul uzunligi — klinika qadami (1 soat); qadam bo'lmasa 30 daqiqa", async () => {
+        const db = fakeDb();
+        const r: any = await createBookingRequest(db, { ...base, clinic: { ...clinic, bookingSlotMinutes: 60 }, source: 'bot', telegramChatId: '7' });
+        expect(r.appt.duration).toBe(60);
+        const db2 = fakeDb();
+        const r2: any = await createBookingRequest(db2, { ...base, source: 'site' });
+        expect(r2.appt.duration).toBe(30);
+    });
+
+    it("1 soatlik qadamda yarim soatlik vaqt qabul qilinmaydi ('taken')", async () => {
+        const db = fakeDb();
+        const r: any = await createBookingRequest(db, { ...base, time: '10:30', clinic: { ...clinic, bookingSlotMinutes: 60 }, source: 'site' });
+        expect(r.error).toBe('taken');
+        expect(db.appointments).toHaveLength(0);
+    });
+
     it("sayt: avvalgidek — 'Saytdan yozildi', chat ulanmaydi", async () => {
         const db = fakeDb();
         const r: any = await createBookingRequest(db, { ...base, source: 'site' });

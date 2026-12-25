@@ -45,6 +45,35 @@ test('Demo 8: bemor saytdan yoziladi, registrator Kalendarda tasdiqlaydi', async
     await expect(title).toHaveText(new RegExp(`— ${before - 1}$`), { timeout: 10_000 });
 });
 
+/* 2026-12-25, 0059 (Maruf): «stomatologlar qolsin, qolganini olib tashlang» va
+   «10:30, 12:30 emas — butun soat». Ega o'zi Sozlamalarda tanlaydi. */
+test("Onlayn yozilish: ega 1 soat va shifokorlarni tanlaydi — bemor sahifasi shunga bo'ysunadi", async ({ page }) => {
+    await go(page, '/settings?tab=integrations');
+    const rules = page.locator('section[aria-labelledby="booking-rules"]');
+    await expect(rules).toBeVisible({ timeout: 15_000 });
+    const hour = rules.getByRole('radio', { name: '1 soat' });
+    await hour.click();
+    await expect(hour).toHaveAttribute('aria-checked', 'true');
+    await expect(rules.getByText(/Bemorga 10:00, 11:00, 12:00/)).toBeVisible();
+
+    const first = rules.locator('li').first();
+    const hidden = (await first.locator('span.block').first().innerText()).trim();
+    await first.getByRole('checkbox').uncheck();
+    await expect(first.getByRole('checkbox')).not.toBeChecked();
+
+    await go(page, '/book');
+    const doctors = page.locator('label').filter({ has: page.locator('input[name="doctor"]') });
+    await expect(doctors.first()).toBeVisible({ timeout: 10_000 });
+    await expect(doctors.filter({ hasText: hidden })).toHaveCount(0);
+    await doctors.first().click();
+    await page.getByRole('button', { pressed: false }).filter({ hasText: /^\D+\d+$/ }).nth(1).click();
+    const slots = page.getByRole('button', { name: /^\d{2}:\d{2}$/ });
+    await expect(slots.first()).toBeVisible({ timeout: 10_000 });
+    const times = (await slots.allInnerTexts()).map(t => t.trim());
+    expect(times.length).toBeGreaterThan(0);
+    expect(times.every(t => t.endsWith(':00'))).toBe(true);
+});
+
 test('Demo 10: shikoyatlar «Bugun» ekranida — mas\'ul, qo\'ng\'iroq, izoh bilan yopish', async ({ page }) => {
     await go(page, '/reception');
     const box = page.locator('section[aria-labelledby="cmp-title"]');

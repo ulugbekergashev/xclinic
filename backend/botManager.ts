@@ -8,7 +8,7 @@ import {
     notifyDoctorAppointment, notifyReception, cantComeText, receptionPerms, bookingRequestText,
 } from './ownerBot';
 import { tashkentDateStr } from './tashkentTime';
-import { createBookingRequest, freeSlots, worksOn, cleanName, bookingToday, bookingAddDays } from './onlineBooking';
+import { createBookingRequest, freeSlots, worksOn, cleanName, bookingToday, bookingAddDays, bookingStep, BOOKABLE_DOCTOR } from './onlineBooking';
 import { normalizeUzPhone } from '../shared/validation';
 
 /* MENYULAR (2026-11-27, dentalocal'dan): rahbar — hisobot, bugungi
@@ -649,8 +649,9 @@ class BotManager {
                     return ctx.callbackQuery ? ctx.answerCbQuery(msg, {show_alert: true}) : ctx.reply(msg);
                 }
 
+                /* Faqat ega «Onlayn yozilish» da belgilagan shifokorlar (0059) */
                 const doctors = await prisma.doctor.findMany({
-                    where: { clinicId, status: 'Active' }
+                    where: { clinicId, ...BOOKABLE_DOCTOR }
                 });
 
                 if (doctors.length === 0) {
@@ -692,7 +693,7 @@ class BotManager {
 
             bot.action(/^bdc_([^_]+)$/, async (ctx) => {
                 const doctorId = ctx.match[1];
-                const doctor = await prisma.doctor.findFirst({ where: { id: doctorId, status: 'Active', clinic: { botToken: token } } });
+                const doctor = await prisma.doctor.findFirst({ where: { id: doctorId, ...BOOKABLE_DOCTOR, clinic: { botToken: token } } });
                 if (!doctor) return ctx.answerCbQuery("Shifokor topilmadi");
                 const dateButtons = doctorDayButtons(doctor);
                 if (dateButtons.length === 0) {
@@ -709,7 +710,7 @@ class BotManager {
                 const doctorId = ctx.match[1];
                 const dateStr = ctx.match[2];
 
-                const doctor = await prisma.doctor.findFirst({ where: { id: doctorId, clinic: { botToken: token } }, include: { clinic: true } });
+                const doctor = await prisma.doctor.findFirst({ where: { id: doctorId, ...BOOKABLE_DOCTOR, clinic: { botToken: token } }, include: { clinic: true } });
                 if (!doctor) return ctx.answerCbQuery("Shifokor topilmadi");
 
                 const taken = await prisma.appointment.findMany({
@@ -741,7 +742,7 @@ class BotManager {
 
             /* Bazada yo'q odam vaqtni tanladi — saytdagi kabi so'rov */
             const bookAsGuest = async (ctx: any, key: string, chatId: string, g: { clinicId: string; phone: string; name?: string }, doctorId: string, dateStr: string, timeStr: string) => {
-                const doctor = await prisma.doctor.findFirst({ where: { id: doctorId, clinicId: g.clinicId, status: 'Active' } });
+                const doctor = await prisma.doctor.findFirst({ where: { id: doctorId, clinicId: g.clinicId, ...BOOKABLE_DOCTOR } });
                 const clinic = await prisma.clinic.findUnique({ where: { id: g.clinicId } });
                 if (!doctor || !clinic || !g.name) return ctx.answerCbQuery("Shifokor topilmadi.");
                 const r = await createBookingRequest(prisma, {
@@ -794,31 +795,22 @@ class BotManager {
                     return ctx.answerCbQuery("Siz tizimda topilmadingiz. /start ni bosing.", { show_alert: true });
                 }
 
-                const doctor = await prisma.doctor.findUnique({ where: { id: doctorId } });
+                const doctor = await prisma.doctor.findFirst({ where: { id: doctorId, clinicId: patient.clinicId, ...BOOKABLE_DOCTOR } });
                 if (!doctor) return ctx.answerCbQuery("Shifokor topilmadi.");
 
-                const overlapping = await prisma.appointment.findMany({
-                    where: { doctorId, date: dateStr, status: { notIn: ['Cancelled'] } }
+                /* Bandlik — tugmalarni chiqargan qoida bilan (`freeSlots`):
+                   klinika qadami va yozuv uzunligi (0059). Ilgari faqat
+                   boshlanish vaqti boshqa yozuv ichidami — shuni tekshirardi. */
+                const clinic = patient.clinic as any;
+                const taken = await prisma.appointment.findMany({
+                    where: { doctorId, date: dateStr, status: { notIn: ['Cancelled'] } }, select: { time: true, duration: true },
                 });
-                
-                const [h, m] = timeStr.split(':').map(Number);
-                const slotStartMins = h * 60 + m;
-                let isOverlap = false;
-                for(const appt of overlapping) {
-                    const [ah, am] = appt.time.split(':').map(Number);
-                    const apptStartMins = ah * 60 + am;
-                    const apptEndMins = apptStartMins + (appt.duration || 30);
-                    if (slotStartMins >= apptStartMins && slotStartMins < apptEndMins) {
-                        isOverlap = true;
-                        break;
-                    }
-                }
-                
-                if (isOverlap) {
-                    return ctx.editMessageText("❌ Kechirasiz, bu vaqt allaqachon band qilindi. Boshqa vaqt tanlang.");
+                if (!freeSlots({ doctor: doctor as any, clinic, date: dateStr, taken }).includes(timeStr)) {
+                    return ctx.editMessageText("❌ Kechirasiz, bu vaqt allaqachon band qilindi. Boshqa vaqt tanlang.", {
+                        reply_markup: { inline_keyboard: [backToDays(doctorId)] },
+                    });
                 }
 
-                const clinic = patient.clinic as any;
                 const prepaymentEnabled = clinic?.prepaymentEnabled ?? false;
                 const prepaymentCard = clinic?.prepaymentCardNumber || '';
                 const prepaymentAmount = clinic?.prepaymentAmount ?? 0;
@@ -837,7 +829,7 @@ class BotManager {
                             clinicId: patient.clinicId,
                             date: dateStr,
                             time: timeStr,
-                            duration: 30,
+                            duration: bookingStep(clinic),
                             status: prepaymentEnabled ? 'Pending' : asRequest ? 'Requested' : 'Confirmed',
                             source: 'bot',
                             type: 'Konsultatsiya',

@@ -443,23 +443,42 @@ const demoSeedRequests = () => {
         } as any);
     });
 };
+/** Bot/sayt vaqt qadami — server `bookingStep` bilan bir xil (0059) */
+const DEMO_BOOKING_STEPS = [15, 20, 30, 60];
+const demoBookingStep = () => {
+    const v = Number((DEMO_CLINIC as any).bookingSlotMinutes);
+    return DEMO_BOOKING_STEPS.includes(v) ? v : 30;
+};
+const demoBookingSettings = (): OnlineBookingSettings => {
+    const c: any = DEMO_CLINIC;
+    return {
+        enabled: !!c.onlineBookingEnabled, autoConfirm: !!c.bookingAutoConfirm, url: `${window.location.origin}/#/book`,
+        slotMinutes: demoBookingStep(),
+        doctors: DEMO_DOCTORS.filter((d: any) => d.status !== 'Inactive')
+            .map((d: any) => ({ id: d.id, name: `${d.lastName || ''} ${d.firstName || ''}`.trim(), specialty: d.specialty || '', shown: !d.bookingHidden }))
+            .sort((a, b) => a.name.localeCompare(b.name)),
+    };
+};
 const demoBookingInfo = (): PublicBookingInfo => ({
     clinic: { name: (DEMO_CLINIC as any).name || 'Demo Klinika', phone: (DEMO_CLINIC as any).phone || null, address: (DEMO_CLINIC as any).address || null },
-    doctors: DEMO_DOCTORS.filter((d: any) => d.status !== 'Inactive').map((d: any) => ({
+    doctors: DEMO_DOCTORS.filter((d: any) => d.status !== 'Inactive' && !d.bookingHidden).map((d: any) => ({
         id: d.id, name: `${d.lastName || ''} ${d.firstName || ''}`.trim(), specialty: d.specialty || '',
         days: Array.from({ length: 14 }, (_, i) => demoBookDay(i)),
     })),
 });
 const demoFreeTimes = (doctorId: string, date: string): string[] => {
-    const taken = DEMO_APPOINTMENTS.filter((a: any) => a.doctorId === doctorId && a.date === date && a.status !== 'Cancelled').map((a: any) => a.time);
+    const toMin = (t: string) => { const [h, mm] = String(t).split(':').map(Number); return h * 60 + (mm || 0); };
+    const busy = DEMO_APPOINTMENTS.filter((a: any) => a.doctorId === doctorId && a.date === date && a.status !== 'Cancelled')
+        .map((a: any) => [toMin(a.time), toMin(a.time) + (a.duration || 30)]);
+    const step = demoBookingStep();
     const now = new Date(Date.now() + 5 * 3600e3);
     const isToday = date === now.toISOString().slice(0, 10);
     const nowMin = now.getUTCHours() * 60 + now.getUTCMinutes();
     const out: string[] = [];
-    for (let m = 9 * 60; m < 18 * 60; m += 30) {
+    for (let m = 9 * 60; m + step <= 18 * 60; m += step) {
         const t = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
         if (isToday && m <= nowMin) continue;
-        if (!taken.includes(t)) out.push(t);
+        if (!busy.some(([s, e]) => m < e && m + step > s)) out.push(t);
     }
     return out;
 };
@@ -1256,6 +1275,20 @@ export interface PublicBookingInfo {
     clinic: { name: string; phone: string | null; address: string | null };
     doctors: { id: string; name: string; specialty: string; days: string[] }[];
 }
+
+/** Sozlamalar → «Onlayn yozilish» (sayt + bot). slotMinutes, doctors — 0059 */
+export interface OnlineBookingSettings {
+    enabled: boolean;
+    autoConfirm: boolean;
+    url: string | null;
+    slotMinutes: number;
+    doctors: { id: string; name: string; specialty: string; shown: boolean }[];
+}
+export type OnlineBookingPatch = {
+    enabled?: boolean; autoConfirm?: boolean; slotMinutes?: number;
+    /** Bitta shifokor bot va saytda ko'rinadimi */
+    doctorId?: string; shown?: boolean;
+};
 
 /** Shikoyat (`GET /complaints`) */
 export interface ComplaintRow {
@@ -5119,20 +5152,27 @@ export const api = {
 
     onlineBooking: {
         getSettings: () => {
+            if (isDemoMode()) return demoRead<OnlineBookingSettings>(demoBookingSettings());
+            return fetchJson<OnlineBookingSettings>('/online-booking/settings');
+        },
+        saveSettings: (data: OnlineBookingPatch) => {
             if (isDemoMode()) {
                 const c: any = DEMO_CLINIC;
-                return demoRead({ enabled: !!c.onlineBookingEnabled, autoConfirm: !!c.bookingAutoConfirm, url: `${window.location.origin}/#/book` });
-            }
-            return fetchJson<{ enabled: boolean; autoConfirm: boolean; url: string | null }>('/online-booking/settings');
-        },
-        saveSettings: (data: { enabled?: boolean; autoConfirm?: boolean }) => {
-            if (isDemoMode()) {
-                if (data.enabled !== undefined) (DEMO_CLINIC as any).onlineBookingEnabled = data.enabled;
-                if (data.autoConfirm !== undefined) (DEMO_CLINIC as any).bookingAutoConfirm = data.autoConfirm;
+                if (data.slotMinutes !== undefined && !DEMO_BOOKING_STEPS.includes(Number(data.slotMinutes))) {
+                    return Promise.reject(new Error("Vaqt qadami noto'g'ri"));
+                }
+                if (data.enabled !== undefined) c.onlineBookingEnabled = data.enabled;
+                if (data.autoConfirm !== undefined) c.bookingAutoConfirm = data.autoConfirm;
+                if (data.slotMinutes !== undefined) c.bookingSlotMinutes = Number(data.slotMinutes);
+                if (data.doctorId !== undefined) {
+                    const d: any = DEMO_DOCTORS.find(x => x.id === data.doctorId);
+                    if (!d) return Promise.reject(new Error('Shifokor topilmadi'));
+                    d.bookingHidden = !data.shown;
+                }
                 saveDemoData();
-                return demoDone({ success: true as const, enabled: !!(DEMO_CLINIC as any).onlineBookingEnabled, autoConfirm: !!(DEMO_CLINIC as any).bookingAutoConfirm });
+                return demoDone({ success: true as const, ...demoBookingSettings() });
             }
-            return fetchJson<{ success: true; enabled: boolean; autoConfirm: boolean }>('/online-booking/settings', {
+            return fetchJson<OnlineBookingSettings & { success: true }>('/online-booking/settings', {
                 method: 'PUT', body: JSON.stringify(data),
             });
         },
